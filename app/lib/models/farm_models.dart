@@ -77,6 +77,8 @@ class LiveData {
     this.co2,
     this.lowWater = false,
     this.waterCutoff,
+    this.sprinklerTankLow = false,
+    this.reservoirLow = false,
     this.mode = FarmMode.auto,
     this.devices = const {},
     this.rtc,
@@ -93,6 +95,12 @@ class LiveData {
 
   /// Null when the 2nd (cutoff) float switch is not installed.
   final bool? waterCutoff;
+
+  /// Sprinkler tank float: the controller blocks the sprinkler pump.
+  final bool sprinklerTankLow;
+
+  /// Reservoir float: the controller blocks the refill pump; refill by hand.
+  final bool reservoirLow;
   final FarmMode mode;
   final Map<DeviceId, bool> devices;
   final String? rtc;
@@ -122,6 +130,8 @@ class LiveData {
       co2: (co2 == null || co2 < 0) ? null : co2,
       lowWater: _toBool(m['lowWater']),
       waterCutoff: m.containsKey('waterCutoff') ? _toBool(m['waterCutoff']) : null,
+      sprinklerTankLow: _toBool(m['sprinklerTankLow']),
+      reservoirLow: _toBool(m['reservoirLow']),
       mode: parseMode(m['mode']),
       devices: _parseDevices(m['devices']),
       rtc: m['rtc'] as String?,
@@ -459,17 +469,52 @@ HarvestLabel? parseHarvestLabel(Object? v) => switch (v) {
 
 /// `farm1/harvest/latest`.
 class HarvestResult {
-  const HarvestResult({required this.ts, required this.label, required this.confidence});
+  const HarvestResult({
+    required this.ts,
+    required this.label,
+    required this.confidence,
+    this.streak = 0,
+    this.model = '',
+  });
+
+  /// When the checked photo was taken (not when it was checked).
   final DateTime ts;
   final HarvestLabel label;
   final double confidence;
+
+  /// Photos in a row with this same sure answer (0 when not sure).
+  final int streak;
+
+  /// Model version that made the result, e.g. "v1".
+  final String model;
+
+  static const labelKeys = {
+    HarvestLabel.empty: 'empty',
+    HarvestLabel.notReady: 'not_ready',
+    HarvestLabel.ready: 'ready',
+    HarvestLabel.overMature: 'over_mature',
+  };
+
+  Map<String, Object> toMap() => {
+        'ts': ts.millisecondsSinceEpoch,
+        'label': labelKeys[label]!,
+        'confidence': double.parse(confidence.toStringAsFixed(3)),
+        'streak': streak,
+        'model': model,
+      };
 
   static HarvestResult? fromMap(Object? raw) {
     final m = _asMap(raw);
     final ts = _toTime(m['ts']);
     final label = parseHarvestLabel(m['label']);
     if (ts == null || label == null) return null;
-    return HarvestResult(ts: ts, label: label, confidence: _toDouble(m['confidence']) ?? 0);
+    return HarvestResult(
+      ts: ts,
+      label: label,
+      confidence: _toDouble(m['confidence']) ?? 0,
+      streak: _toInt(m['streak']) ?? 0,
+      model: (m['model'] as String?) ?? '',
+    );
   }
 }
 

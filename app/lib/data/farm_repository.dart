@@ -29,6 +29,9 @@ abstract class FarmRepository {
   /// [schedule] null clears the slot.
   Future<void> saveSchedule(ScheduleDevice device, int slot, Schedule? schedule);
 
+  /// Stores the image model's answer for the latest photo.
+  Future<void> saveHarvest(HarvestResult result);
+
   Future<void> startBatch();
   Future<void> finishBatch(String batchId, {double? weightG, String notes = ''});
 

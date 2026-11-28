@@ -16,7 +16,9 @@ struct Snapshot {
   bool  autoMode;
   bool  thFresh;   float humidity, temperature;
   bool  co2Fresh;  int co2ppm;
-  bool  lowWater;
+  bool  lowWater;          // mist maker tank (refill pump fills it)
+  bool  sprinklerTankLow;  // sprinkler pump blocked
+  bool  reservoirLow;      // refill pump blocked, needs refilling
   bool  mist, refill, sprinkler, fan, light;
   bool  rtcOk;
   bool  boxPower;
@@ -63,3 +65,17 @@ void cloudSetWifi(const String &ssid, const String &password);
 // one ready-to-send line: "WIFI_LIST,<count>,<rssi>:<ssid hex>;..."
 void cloudRequestScan();
 bool cloudTakeScan(String &line);
+
+// ---------------- Camera and harvest readiness (for the HMI) ----------------
+// The ESP32-CAM writes farm1/camera/info {ip, ts}; the app's image model
+// writes farm1/harvest/latest {label, confidence, ts}. The body reads both
+// and passes them to the HMI, which fetches the photo straight from the
+// camera's IP on the local Wi-Fi.
+struct CameraInfo {
+  String ip;          // "" when unknown
+  String label;       // "ready", "not_ready", "over_mature", "empty" or ""
+  int confidencePct;  // 0..100, -1 unknown
+  int ageMin;         // minutes since the result, -1 unknown
+};
+CameraInfo cloudCameraInfo();
+void cloudSetCameraIp(const String &ip);   // manual override (USB testing)

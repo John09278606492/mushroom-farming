@@ -22,6 +22,9 @@ int cloudRssi() { return 0; }
 void cloudSetWifi(const String &, const String &) {}
 void cloudRequestScan() {}
 bool cloudTakeScan(String &) { return false; }
+static String camOverride;
+CameraInfo cloudCameraInfo() { return CameraInfo{camOverride, "", -1, -1}; }
+void cloudSetCameraIp(const String &ip) { camOverride = ip; }
 
 #else
 
@@ -32,7 +35,7 @@ bool cloudTakeScan(String &) { return false; }
 #include <Preferences.h>
 #include <time.h>
 
-static const char *FW_VERSION = "body-1.6";
+static const char *FW_VERSION = "body-1.7";
 
 // ---------------- timing ----------------
 static const uint32_t LIVE_EVERY_MS      = 15000;   // heartbeat; changes go at once
@@ -229,6 +232,8 @@ static bool putLive(const Snapshot &s) {
   else { d["temp"] = nullptr; d["rh"] = nullptr; }
   d["co2"] = s.co2Fresh ? s.co2ppm : -1;
   d["lowWater"] = s.lowWater;
+  d["sprinklerTankLow"] = s.sprinklerTankLow;
+  d["reservoirLow"] = s.reservoirLow;
   d["mode"] = s.autoMode ? "auto" : "manual";
   JsonObject dev = d["devices"].to<JsonObject>();
   dev["mist"] = s.mist;
@@ -476,6 +481,39 @@ static void rememberCloudConfig() {
 }
 
 // =====================================================
+// Camera address and harvest readiness, passed on to the HMI
+// =====================================================
+static String camIp, camOverride, harvestLabel;   // guarded by wifiMutex
+static int harvestConfPct = -1;
+static double harvestTs = 0;
+
+static void readCameraAndHarvest() {
+  String resp, ip, label;
+  int conf = -1;
+  double ts = 0;
+  bool gotCam = false, gotHarvest = false;
+  if (db("GET", "camera/info", "", &resp) == 200) {
+    JsonDocument d;
+    if (deserializeJson(d, resp) == DeserializationError::Ok) ip = (const char *)(d["ip"] | "");
+    gotCam = true;
+  }
+  if (db("GET", "harvest/latest", "", &resp) == 200) {
+    JsonDocument d;
+    if (deserializeJson(d, resp) == DeserializationError::Ok && !d.isNull()) {
+      label = (const char *)(d["label"] | "");
+      double c = d["confidence"] | -1.0;
+      conf = c < 0 ? -1 : (int)(c * 100 + 0.5);
+      ts = d["ts"] | 0.0;
+    }
+    gotHarvest = true;
+  }
+  xSemaphoreTake(wifiMutex, portMAX_DELAY);
+  if (gotCam) camIp = ip;
+  if (gotHarvest) { harvestLabel = label; harvestConfPct = conf; harvestTs = ts; }
+  xSemaphoreGive(wifiMutex);
+}
+
+// =====================================================
 // Command stream (Firebase REST streaming, Server-Sent Events)
 // =====================================================
 // One open connection on farm1/control. Firebase pushes an event the moment
@@ -578,7 +616,8 @@ static void streamPoll() {
 // The state the app cares about most; pushed as soon as it changes.
 static bool sameVisibleState(const Snapshot &a, const Snapshot &b) {
   return a.autoMode == b.autoMode && a.mist == b.mist && a.refill == b.refill && a.sprinkler == b.sprinkler &&
-         a.fan == b.fan && a.light == b.light && a.lowWater == b.lowWater;
+         a.fan == b.fan && a.light == b.light && a.lowWater == b.lowWater &&
+         a.sprinklerTankLow == b.sprinklerTankLow && a.reservoirLow == b.reservoirLow;
 }
 
 // =====================================================
@@ -848,6 +887,7 @@ static void cloudTask(void *) {
       lastConfig = now;
       readSetpoints(s);
       readSchedules(s);
+      readCameraAndHarvest();
     }
 
     if (lastHistory == 0 || now - lastHistory >= HISTORY_EVERY_MS) {
@@ -892,6 +932,33 @@ void cloudSetWifi(const String &ssid, const String &password) {
 }
 
 void cloudRequestScan() { scanWanted = true; }
+
+CameraInfo cloudCameraInfo() {
+  CameraInfo c{"", "", -1, -1};
+  if (!wifiMutex) return c;
+  xSemaphoreTake(wifiMutex, portMAX_DELAY);
+  c.ip = camOverride.length() ? camOverride : camIp;
+  c.label = harvestLabel;
+  c.confidencePct = harvestConfPct;
+  double ts = harvestTs;
+  xSemaphoreGive(wifiMutex);
+  if (ts > 0) {
+    struct timeval tv;
+    gettimeofday(&tv, nullptr);
+    if (tv.tv_sec > 1700000000) {
+      double ageMs = (double)tv.tv_sec * 1000.0 - ts;
+      c.ageMin = ageMs < 0 ? 0 : (int)(ageMs / 60000.0);
+    }
+  }
+  return c;
+}
+
+void cloudSetCameraIp(const String &ip) {
+  if (!wifiMutex) return;
+  xSemaphoreTake(wifiMutex, portMAX_DELAY);
+  camOverride = ip;
+  xSemaphoreGive(wifiMutex);
+}
 
 bool cloudTakeScan(String &line) {
   if (!scanReady || !wifiMutex) return false;

@@ -13,3 +13,8 @@ firmware/**/build/
 
 # Wi-Fi and Firebase passwords for the body firmware
 firmware/body/secrets.h
+
+# Machine-learning environment and data (local only)
+ml/.venv/
+ml/data/
+ml/out/

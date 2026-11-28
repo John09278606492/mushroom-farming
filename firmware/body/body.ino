@@ -31,7 +31,9 @@
 
 // ---------------- Pins ----------------
 #define DHT_PIN              4
-#define FLOAT_PIN            18
+#define FLOAT_PIN            18   // mist maker tank: low -> refill pump fills it
+#define FLOAT_SPR_PIN        33   // sprinkler tank: low -> sprinkler pump blocked
+#define FLOAT_RES_PIN        32   // reservoir: low -> refill pump blocked, "refill the reservoir"
 #define SSR_MIST_PIN         12   // boot strapping pin: must stay LOW at boot
 #define RELAY_REFILL_PIN     13
 #define RELAY_SPRINKLER_PIN  19
@@ -96,6 +98,11 @@ bool lowWater = false;
 int  floatRaw = HIGH;
 unsigned long floatChangedAt = 0;
 
+// The two cutoff floats (same wiring as the mist tank float: switch to GND,
+// LOW = water low). Not connected reads HIGH = "OK", so nothing is blocked.
+FloatInput sprFloat = {FLOAT_SPR_PIN, HIGH, 0, false};
+FloatInput resFloat = {FLOAT_RES_PIN, HIGH, 0, false};
+
 bool rtcOk = false;
 bool rtcNeedsSync = false;          // clock was set while the RTC did not answer
 // Software clock: keeps time from millis() when the RTC does not answer.
@@ -119,11 +126,13 @@ void writeOut(int pin, bool on) { digitalWrite(pin, on ? OUT_ON : OUT_OFF); }
 void setMist(bool on)  { writeOut(SSR_MIST_PIN, on); mistOn = on; }
 void setFan(bool on)   { writeOut(RELAY_FAN_PIN, on); fanOn = on; }
 void setRefill(bool on) {
+  if (on && resFloat.low) on = false;   // reservoir empty: never run the pump dry
   if (on && !refillOn) refillStartedAt = millis();
   writeOut(RELAY_REFILL_PIN, on);
   refillOn = on;
 }
 void setSprinkler(bool on, unsigned long runMs) {
+  if (on && sprFloat.low) on = false;   // sprinkler tank empty: never run the pump dry
   writeOut(RELAY_SPRINKLER_PIN, on);
   sprinklerOn = on;
   sprinklerTimed = on && runMs > 0;
@@ -261,6 +270,17 @@ void readFloat() {
     bool low = (floatRaw == LOW);
     if (!low) refillTimedOut = false;   // water came back: allow refill again
     lowWater = low;
+  }
+}
+
+// Debounced like the mist tank float (water sloshes).
+void readCutoffFloat(FloatInput &f, const char *name) {
+  int v = digitalRead(f.pin);
+  if (v != f.raw) { f.raw = v; f.changedAt = millis(); }
+  if (millis() - f.changedAt >= FLOAT_DEBOUNCE_MS) {
+    bool low = (f.raw == LOW);
+    if (low != f.low) Serial.printf("FLOAT: %s water %s\n", name, low ? "LOW" : "OK");
+    f.low = low;
   }
 }
 
@@ -464,6 +484,15 @@ void runAuto() {
 
 void runSafety() {
   unsigned long now = millis();
+  // Dry-run protection, in every mode (manual, auto, schedules, app).
+  if (sprinklerOn && sprFloat.low) {
+    setSprinkler(false, 0);
+    Serial.println("SAFETY: sprinkler tank low, sprinkler pump stopped");
+  }
+  if (refillOn && resFloat.low) {
+    setRefill(false);
+    Serial.println("SAFETY: reservoir low, refill pump stopped (refill the reservoir)");
+  }
   if (refillOn && now - refillStartedAt >= REFILL_MAX_MS) {
     setRefill(false);
     refillTimedOut = true;
@@ -531,6 +560,8 @@ void sendStatus() {
   p += ",T=" + String(hOk ? temperature : 0, 1);
   p += ",CO2=" + String(cOk ? co2ppm : 0);
   p += ",LOWWATER=" + String(lowWater ? 1 : 0);
+  p += ",SPR_LOW=" + String(sprFloat.low ? 1 : 0);
+  p += ",RES_LOW=" + String(resFloat.low ? 1 : 0);
   p += ",MIST=" + String(mistOn ? 1 : 0);
   p += ",REFILL=" + String(refillOn ? 1 : 0);
   p += ",SPRINKLER=" + String(sprinklerOn ? 1 : 0);
@@ -552,6 +583,13 @@ void sendStatus() {
   p += ",WIFI_ST=" + String(cloudWifiState());
   p += ",WIFI_RSSI=" + String(cloudRssi());
   p += ",WIFI_NAME=" + toHex(cloudWifiName());
+  // Camera for the HMI's camera page: where to fetch the photo, and the
+  // app's latest readiness result.
+  CameraInfo cam = cloudCameraInfo();
+  p += ",CAM_IP=" + cam.ip;
+  p += ",HARV=" + cam.label;
+  p += ",HARV_CONF=" + String(cam.confidencePct);
+  p += ",HARV_AGE=" + String(cam.ageMin);
   p += ",HOLD_MIST=" + String(holding(mistHoldUntil) ? 1 : 0);
   p += ",HOLD_FAN=" + String(holding(fanHoldUntil) ? 1 : 0);
   p += ",HOLD_REFILL=" + String(holding(refillHoldUntil) ? 1 : 0);
@@ -570,6 +608,8 @@ void publishToCloud() {
   s.co2Fresh = co2Fresh();
   s.co2ppm = co2ppm;
   s.lowWater = lowWater;
+  s.sprinklerTankLow = sprFloat.low;
+  s.reservoirLow = resFloat.low;
   s.mist = mistOn; s.refill = refillOn; s.sprinkler = sprinklerOn; s.fan = fanOn; s.light = lightOn;
   s.rtcOk = rtcOk;
   s.boxPower = boxPowered();
@@ -713,6 +753,11 @@ void handleCommand(String cmd, Source src) {
   else if (up.startsWith("SET_LGT_SCHED=")) { applySchedule(lgtSched, nLgt, cmd.substring(14)); saveSettings(); schChanged(src); }
   else if (up == "CLEAR_LGT_SCHED") { clearScheds(lgtSched, nLgt); saveSettings(); schChanged(src); }
   else if (up == "WIFI_SCAN") { cloudRequestScan(); return; }
+  else if (up.startsWith("SET_CAM_IP=")) {   // testing: point the HMI at a camera by hand
+    String ip = cmd.substring(11);
+    ip.trim();
+    cloudSetCameraIp(ip);
+  }
   else if (up.startsWith("SET_WIFI=")) {
     String ssid, pass;
     bool good = parseSetWifi(cmd.substring(9), ssid, pass);
@@ -741,7 +786,7 @@ void handleCommand(String cmd, Source src) {
 const char *const COMMAND_WORDS[] = {
   "AUTO_", "MIST_", "REFILL_", "SPRINKLER_", "FAN_", "LIGHT_", "GET_STATUS",
   "SET_RTC=", "SET_HUM_", "SET_CO2_", "SET_SPR_SCHED=", "SET_LGT_SCHED=",
-  "CLEAR_SPR_SCHED", "CLEAR_LGT_SCHED", "INFO", "WIFI_SCAN", "SET_WIFI=",
+  "CLEAR_SPR_SCHED", "CLEAR_LGT_SCHED", "INFO", "WIFI_SCAN", "SET_WIFI=", "SET_CAM_IP=",
 };
 
 void handleLine(String line, Source src) {
@@ -784,6 +829,8 @@ void setup() {
   Serial.println("BODY BOOT");
 
   pinMode(FLOAT_PIN, INPUT_PULLUP);
+  pinMode(FLOAT_SPR_PIN, INPUT_PULLUP);
+  pinMode(FLOAT_RES_PIN, INPUT_PULLUP);
   floatRaw = digitalRead(FLOAT_PIN);
   floatChangedAt = millis();
   lowWater = (floatRaw == LOW);
@@ -835,6 +882,8 @@ void loop() {
   unsigned long now = millis();
 
   readFloat();
+  readCutoffFloat(sprFloat, "sprinkler tank");
+  readCutoffFloat(resFloat, "reservoir");
 
   if (now - lastSensor >= SENSOR_PERIOD_MS) {
     lastSensor = now;

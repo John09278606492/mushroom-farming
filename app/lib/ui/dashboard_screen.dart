@@ -479,12 +479,15 @@ class _WaterCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final sev = waterStatus(live);
     final refilling = live.deviceOn(DeviceId.refill);
-    final (text, level) = live.waterCutoff == true
-        ? ('Empty', 0.08)
-        : live.lowWater
-            ? ('Low', 0.32)
-            : ('Full enough', 0.78);
-    final status = live.waterCutoff == true ? 'Refill now' : live.lowWater ? 'Low' : 'Normal';
+    final empty = live.waterCutoff == true || live.reservoirLow;
+    final (text, level) = empty
+        ? (live.reservoirLow ? 'Reservoir empty' : 'Empty', 0.08)
+        : live.sprinklerTankLow
+            ? ('Sprinkler tank empty', 0.2)
+            : live.lowWater
+                ? ('Low', 0.32)
+                : ('Full enough', 0.78);
+    final status = empty || live.sprinklerTankLow ? 'Refill now' : live.lowWater ? 'Low' : 'Normal';
     return Container(
       // Grows when the refill line shows or the phone uses large text.
       constraints: const BoxConstraints(minHeight: 104),

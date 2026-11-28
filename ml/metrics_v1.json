@@ -1,0 +1,23 @@
+{
+  "test_accuracy": 0.8928571428571429,
+  "per_class_recall": {
+    "not_ready": 0.875,
+    "ready": 0.9285714285714286
+  },
+  "confusion_rows_true": [
+    [
+      49,
+      7
+    ],
+    [
+      2,
+      26
+    ]
+  ],
+  "labels": [
+    "not_ready",
+    "ready"
+  ],
+  "tflite_agrees": "84/84",
+  "input": "1x224x224x3 float32 RGB 0..255, photo squashed to 224x224"
+}

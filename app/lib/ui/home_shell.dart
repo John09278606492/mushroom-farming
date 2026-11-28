@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 
 import '../data/farm_repository.dart';
 import '../logic/notices.dart';
+import '../ml/harvest_classifier.dart';
 import '../services/notification_service.dart';
 import '../state/farm_state.dart';
 import 'analytics_screen.dart';
@@ -56,7 +57,9 @@ class FarmScope extends StatefulWidget {
 
 class _FarmScopeState extends State<FarmScope> {
   late final FarmRepository _repo = widget.createRepository();
-  late final FarmState _state = FarmState(_repo);
+  // The demo farm makes up its own harvest results.
+  late final FarmState _state = FarmState(_repo,
+      classifier: widget.session.isDemo ? null : createHarvestClassifier());
   late final StreamSubscription<Notice> _notices =
       _state.notices.listen(NotificationService.instance.show);
 

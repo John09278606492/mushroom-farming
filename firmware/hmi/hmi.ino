@@ -12,6 +12,10 @@
 #include <Wire.h>
 #include <TAMC_GT911.h>
 #include <lvgl.h>
+#include <WiFi.h>
+#include <HTTPClient.h>
+#include <Preferences.h>
+#include "jpeg_decoder.h"
 #include "src/icons/icons.h"
 #include "ui_types.h"
 
@@ -128,11 +132,14 @@ void my_touch_read(lv_indev_t *drv,lv_indev_data_t *data){
 float humidity=0,temperature=0;
 int co2ppm=0;
 bool lowWater=false,mistState=false,refillState=false;
+bool sprTankLow=false,reservoirLow=false;   // cutoff floats: pumps blocked
 bool sprinklerState=false,fanState=false,lightState=false;
 bool autoMode=true;
 String rtcTime="";
 // Wi-Fi of the body (it does the internet; the HMI only shows and sets it)
 int wifiSt=0,wifiRssi=0;bool cloudOn=false;String wifiName="";
+// Camera page data from STATUS (see the CAMERA section)
+String camIp="",harvLabel="";int harvConf=-1,harvAge=-1;
 String toHex(const String&s){
   static const char*H="0123456789ABCDEF";String o;
   for(unsigned i=0;i<s.length();i++){uint8_t b=s[i];o+=H[b>>4];o+=H[b&15];}
@@ -234,6 +241,8 @@ void parseStatus(String line){
   v=getFieldValue(line,"T");        if(v.length())temperature=v.toFloat();
   v=getFieldValue(line,"CO2");      if(v.length())co2ppm=v.toInt();
   v=getFieldValue(line,"LOWWATER"); if(v.length())lowWater=v.toInt();
+  v=getFieldValue(line,"SPR_LOW");  if(v.length())sprTankLow=v.toInt();
+  v=getFieldValue(line,"RES_LOW");  if(v.length())reservoirLow=v.toInt();
   v=getFieldValue(line,"MIST");     if(v.length())mistState=v.toInt();
   v=getFieldValue(line,"REFILL");   if(v.length())refillState=v.toInt();
   v=getFieldValue(line,"SPRINKLER");if(v.length())sprinklerState=v.toInt();
@@ -248,6 +257,10 @@ void parseStatus(String line){
   v=getFieldValue(line,"WIFI_RSSI");if(v.length())wifiRssi=v.toInt();
   v=getFieldValue(line,"WIFI_NAME");if(v.length()||line.indexOf(",WIFI_NAME=")>=0)wifiName=fromHex(v);
   v=getFieldValue(line,"CLOUD");    if(v.length())cloudOn=v.toInt();
+  if(line.indexOf(",CAM_IP=")>=0)camIp=getFieldValue(line,"CAM_IP");
+  if(line.indexOf(",HARV=")>=0)harvLabel=getFieldValue(line,"HARV");
+  v=getFieldValue(line,"HARV_CONF");if(v.length())harvConf=v.toInt();
+  v=getFieldValue(line,"HARV_AGE"); if(v.length())harvAge=v.toInt();
   v=getFieldValue(line,"SPR_SCHED");if(v.length()&&v!=sprSchedText){sprSchedText=v;parseSlots(v,sprSlots);}
   v=getFieldValue(line,"LGT_SCHED");if(v.length()&&v!=lgtSchedText){lgtSchedText=v;parseSlots(v,lgtSlots);}
 }
@@ -411,7 +424,7 @@ bool needBody(){
 // =====================================================
 // PAGES
 // =====================================================
-lv_obj_t *pgHome,*pgSpr,*pgLgt,*pgMist,*pgFan,*pgSchedList,*pgSched,*pgRTC,*pgWifi,*pgWifiPass;
+lv_obj_t *pgHome,*pgSpr,*pgLgt,*pgMist,*pgFan,*pgSchedList,*pgSched,*pgRTC,*pgWifi,*pgWifiPass,*pgCam;
 lv_obj_t *schedReturnPage=NULL;
 #define MAX_PILLS 10
 lv_obj_t *pillDot[MAX_PILLS],*pillLbl[MAX_PILLS];int nPills=0;
@@ -444,7 +457,7 @@ void connectionPill(lv_obj_t*par){
 }
 void cb_goHome(lv_event_t*e);
 void header(lv_obj_t*p,const char*title,const char*sub,const lv_image_dsc_t*ic,lv_color_t acc,
-            lv_obj_t**titleOut=NULL,lv_event_cb_t backCb=NULL){
+            lv_obj_t**titleOut=NULL,lv_event_cb_t backCb=NULL,const char*sym=LV_SYMBOL_WIFI){
   lv_obj_t*b=btn(p,LV_SYMBOL_LEFT,16,12,52,52,C_SURF,C_TEXT,backCb?backCb:cb_goHome,0,F20);
   lv_obj_set_style_border_color(b,C_LINE,0);lv_obj_set_style_border_width(b,1,0);
   lv_obj_set_style_radius(b,16,0);
@@ -454,7 +467,7 @@ void header(lv_obj_t*p,const char*title,const char*sub,const lv_image_dsc_t*ic,l
     lv_obj_set_pos(b,80,12);lv_obj_set_size(b,52,52);lv_obj_set_style_radius(b,15,0);
     lv_obj_set_style_bg_color(b,lv_color_mix(acc,C_SURF,48),0);lv_obj_set_style_bg_opa(b,LV_OPA_COVER,0);
     lv_obj_remove_flag(b,LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_t*s=txt(b,LV_SYMBOL_WIFI,F28,acc,0,0);lv_obj_center(s);
+    lv_obj_t*s=txt(b,sym,F28,acc,0,0);lv_obj_center(s);
   }
   lv_obj_t*t=txt(p,title,F28,C_TEXT,146,10);
   txt(p,sub,F14,C_MUTED,146,44);
@@ -462,7 +475,7 @@ void header(lv_obj_t*p,const char*title,const char*sub,const lv_image_dsc_t*ic,l
   connectionPill(p);
 }
 void showPage(lv_obj_t*p){
-  lv_obj_t*all[]={pgHome,pgSpr,pgLgt,pgMist,pgFan,pgSchedList,pgSched,pgRTC,pgWifi,pgWifiPass};
+  lv_obj_t*all[]={pgHome,pgSpr,pgLgt,pgMist,pgFan,pgSchedList,pgSched,pgRTC,pgWifi,pgWifiPass,pgCam};
   for(lv_obj_t*o:all)if(o&&o!=p)setHidden(o,true);
   setHidden(p,false);
 }
@@ -642,9 +655,13 @@ void updateHome(){
   }
 
   // --- water + mode + schedules
-  setTextIf(lblWater,!haveData?"--":lowWater?"Low water":"Level OK");
-  setColorIf(lblWater,lowWater?C_WARN:C_TEXT);
-  setTintIf(waterIcon,lowWater?C_WARN:A_WATER);
+  // Empty reservoir / sprinkler tank first: those pumps are blocked.
+  const char*wtxt=!haveData?"--":(reservoirLow&&sprTankLow)?"Refill tanks":reservoirLow?"Refill reservoir"
+                  :sprTankLow?"Sprinkler tank low":lowWater?"Low water":"Level OK";
+  lv_color_t wcol=(reservoirLow||sprTankLow)?C_BAD:lowWater?C_WARN:C_TEXT;
+  setTextIf(lblWater,wtxt);
+  setColorIf(lblWater,wcol);
+  setTintIf(waterIcon,(reservoirLow||sprTankLow)?C_BAD:lowWater?C_WARN:A_WATER);
   setHidden(refillBox,!(haveData&&refillState));
   setTextIf(refillLbl,"Refilling");setColorIf(refillLbl,A_WATER);
   setBgIf(btnAuto,autoMode?A_HUM:C_SURF2);setBgIf(btnManual,autoMode?C_SURF2:C_WARN);
@@ -1014,7 +1031,7 @@ void buildRTCPage(){
 // scan, and sends the chosen network and password (hex + checksum, re-sent
 // until the body confirms, because the wire can damage a byte).
 // =====================================================
-lv_obj_t *wifiChip=NULL,*wifiChipLbl=NULL;
+lv_obj_t *wifiChip=NULL,*wifiChipLbl=NULL,*camChip=NULL,*camChipLbl=NULL;
 lv_obj_t *lblWifiState,*lblWifiDetail,*lblCloud,*lblScanHint,*wifiList;
 lv_obj_t *taPass,*kbd,*lblPassFor,*btnShow;
 #define MAX_NETS 10
@@ -1095,6 +1112,7 @@ void cb_connect(lv_event_t*e){LV_UNUSED(e);
   wifiTries=0;sendWifi();
   lv_textarea_set_text(taPass,"");
   wifiName=pickedSsid;wifiSt=1;
+  hmiWifiSave(pickedSsid,pass);   // the display joins too, to fetch camera photos
   cb_goWifi(NULL);
   showToast(LV_SYMBOL_WIFI "  Sending to the controller...");
 }
@@ -1152,12 +1170,20 @@ void wifiTick(){
 
 void buildWifiChip(){
   wifiChip=lv_obj_create(pgHome);lv_obj_remove_style_all(wifiChip);
-  lv_obj_set_pos(wifiChip,244,16);lv_obj_set_size(wifiChip,122,40);
+  lv_obj_set_pos(wifiChip,244,14);lv_obj_set_size(wifiChip,58,44);
   lv_obj_set_style_radius(wifiChip,LV_RADIUS_CIRCLE,0);
   lv_obj_set_style_bg_color(wifiChip,C_SURF,0);lv_obj_set_style_bg_opa(wifiChip,LV_OPA_COVER,0);
   lv_obj_set_style_border_color(wifiChip,C_LINE,0);lv_obj_set_style_border_width(wifiChip,1,0);
   makeTappable(wifiChip,cb_goWifi);lv_obj_remove_flag(wifiChip,LV_OBJ_FLAG_SCROLLABLE);
-  wifiChipLbl=txt(wifiChip,LV_SYMBOL_WIFI "  Wi-Fi",F16,C_MUTED,0,0);lv_obj_center(wifiChipLbl);
+  wifiChipLbl=txt(wifiChip,LV_SYMBOL_WIFI,F20,C_MUTED,0,0);lv_obj_center(wifiChipLbl);
+  // camera button next to it
+  camChip=lv_obj_create(pgHome);lv_obj_remove_style_all(camChip);
+  lv_obj_set_pos(camChip,310,14);lv_obj_set_size(camChip,58,44);
+  lv_obj_set_style_radius(camChip,LV_RADIUS_CIRCLE,0);
+  lv_obj_set_style_bg_color(camChip,C_SURF,0);lv_obj_set_style_bg_opa(camChip,LV_OPA_COVER,0);
+  lv_obj_set_style_border_color(camChip,C_LINE,0);lv_obj_set_style_border_width(camChip,1,0);
+  makeTappable(camChip,cb_goCam);lv_obj_remove_flag(camChip,LV_OBJ_FLAG_SCROLLABLE);
+  camChipLbl=txt(camChip,LV_SYMBOL_IMAGE,F20,C_MUTED,0,0);lv_obj_center(camChipLbl);
 }
 
 void buildWifiPages(){
@@ -1193,6 +1219,189 @@ void buildWifiPages(){
   lv_obj_set_size(kbd,SCREEN_W,296);lv_obj_align(kbd,LV_ALIGN_BOTTOM_MID,0,0);
   lv_obj_set_style_text_font(kbd,F20,0);
   lv_obj_add_event_cb(kbd,kbdEvent,LV_EVENT_ALL,NULL);
+}
+
+// =====================================================
+// CAMERA (mushroom readiness)
+// The ESP32-CAM serves its latest photo at http://<ip>/capture on the farm
+// Wi-Fi; the body tells us that IP and the app's readiness result (STATUS
+// fields CAM_IP, HARV, HARV_CONF, HARV_AGE). The display joins the same
+// Wi-Fi with the details typed on its Wi-Fi page, fetches the JPEG in a
+// background task, decodes it into PSRAM and shows it.
+// =====================================================
+lv_obj_t *camImg=NULL,*camHint=NULL,*lblHarv=NULL,*lblHarvSub=NULL,*lblCamState=NULL;
+Preferences hmiPrefs;
+
+const int CAM_MAX_W=640,CAM_MAX_H=480,CAM_JPG_MAX=200*1024;
+static uint16_t *camFront=NULL,*camBack=NULL;      // RGB565 frames in PSRAM
+static lv_image_dsc_t camDsc;
+static volatile bool camWant=false,camReady=false;
+static volatile int camErr=0;
+static volatile uint16_t camW=0,camH=0;
+static char camFetchIp[64];
+static bool camBusy=false,camHavePhoto=false;
+static unsigned long camLastFetch=0,camShownAt=0;
+
+void hmiWifiBegin(){
+  hmiPrefs.begin("hmi",false);
+  String ss=hmiPrefs.getString("ssid",""),pw=hmiPrefs.getString("pass","");
+  WiFi.mode(WIFI_STA);WiFi.setAutoReconnect(true);
+  if(ss.length())WiFi.begin(ss.c_str(),pw.c_str());
+}
+void hmiWifiSave(const String&ss,const String&pw){
+  hmiPrefs.putString("ssid",ss);hmiPrefs.putString("pass",pw);
+  WiFi.disconnect();delay(100);WiFi.begin(ss.c_str(),pw.c_str());
+}
+
+// Background: fetch and decode one photo when camWant is set.
+void camTask(void*){
+  uint8_t*jpg=(uint8_t*)ps_malloc(CAM_JPG_MAX);
+  for(;;){
+    if(!camWant){vTaskDelay(pdMS_TO_TICKS(50));continue;}
+    camWant=false;
+    int err=0;
+    if(!jpg||!camBack)err=6;
+    else if(WiFi.status()!=WL_CONNECTED)err=1;
+    else{
+      String ip=camFetchIp;
+      String url="http://"+ip+(ip.indexOf('/')>=0?"":"/capture");
+      HTTPClient h;WiFiClient c;
+      h.setConnectTimeout(4000);h.setTimeout(8000);
+      if(!h.begin(c,url))err=2;
+      else{
+        int code=h.GET();
+        if(code!=200)err=3;
+        else{
+          int len=h.getSize();WiFiClient*st=h.getStreamPtr();size_t n=0;unsigned long t0=millis();
+          while((len<0||(int)n<len)&&n<(size_t)CAM_JPG_MAX&&millis()-t0<8000){
+            size_t a=st->available();
+            if(a)n+=st->readBytes(jpg+n,min(a,(size_t)CAM_JPG_MAX-n));
+            else if(!st->connected())break;
+            else vTaskDelay(pdMS_TO_TICKS(5));
+          }
+          if(n<100)err=4;
+          else{
+            esp_jpeg_image_cfg_t cfg={};
+            cfg.indata=jpg;cfg.indata_size=n;
+            cfg.outbuf=(uint8_t*)camBack;cfg.outbuf_size=CAM_MAX_W*CAM_MAX_H*2;
+            cfg.out_format=JPEG_IMAGE_FORMAT_RGB565;cfg.out_scale=JPEG_IMAGE_SCALE_0;
+            esp_jpeg_image_output_t info={};
+            if(esp_jpeg_get_image_info(&cfg,&info)!=ESP_OK)err=5;
+            else{
+              if(info.width>CAM_MAX_W||info.height>CAM_MAX_H)cfg.out_scale=JPEG_IMAGE_SCALE_1_2;
+              cfg.priv.read=0;
+              esp_jpeg_image_output_t out={};
+              if(esp_jpeg_decode(&cfg,&out)!=ESP_OK||out.width>CAM_MAX_W||out.height>CAM_MAX_H)err=5;
+              else{camW=out.width;camH=out.height;}
+            }
+          }
+        }
+        h.end();
+      }
+    }
+    camErr=err;camReady=true;
+  }
+}
+
+void camStart(){
+  camFront=(uint16_t*)ps_malloc(CAM_MAX_W*CAM_MAX_H*2);
+  camBack=(uint16_t*)ps_malloc(CAM_MAX_W*CAM_MAX_H*2);
+  xTaskCreatePinnedToCore(camTask,"cam",8192,NULL,1,NULL,0);
+}
+
+bool camPageOpen(){return pgCam&&!lv_obj_has_flag(pgCam,LV_OBJ_FLAG_HIDDEN);}
+
+void camRequest(bool byHand){
+  camLastFetch=millis();
+  if(camBusy)return;
+  if(camIp.isEmpty()){
+    setTextIf(lblCamState,"No camera yet");
+    if(!camHavePhoto)setTextIf(camHint,"No camera found yet.\nPlug in the ESP32-CAM; its photo shows here.");
+    return;
+  }
+  if(WiFi.status()!=WL_CONNECTED){
+    String hint=hmiPrefs.getString("ssid","").length()?"The display is not on Wi-Fi yet.":
+                "Open Wi-Fi on the home screen and connect once,\nso the display can reach the camera.";
+    setTextIf(lblCamState,"Display not on Wi-Fi");
+    if(!camHavePhoto)setTextIf(camHint,hint);
+    if(byHand)showToast(LV_SYMBOL_WARNING "  The display is not on Wi-Fi");
+    return;
+  }
+  strncpy(camFetchIp,camIp.c_str(),sizeof(camFetchIp)-1);camFetchIp[sizeof(camFetchIp)-1]=0;
+  camBusy=true;camWant=true;
+  setTextIf(lblCamState,"Getting photo...");
+}
+
+void updateCamUi(){
+  const char*title="No result yet";String sub="The app checks each new photo.";lv_color_t c=C_MUTED;
+  if(harvLabel=="ready"){title="Ready to harvest";c=C_OK;}
+  else if(harvLabel=="not_ready"){title="Not ready yet";c=A_SPR;}
+  else if(harvLabel=="over_mature"){title="Over-mature: harvest now";c=C_BAD;}
+  else if(harvLabel=="empty"){title="No mushrooms yet";c=C_MUTED;}
+  if(harvLabel.length()){
+    sub=harvConf>=0?("Confidence "+String(harvConf)+"%"):String("");
+    if(harvAge>=0)sub+=(sub.length()?"\n":"")+String(harvAge<1?"Just now":harvAge<60?String(harvAge)+" min ago":String(harvAge/60)+" h ago");
+  }
+  setTextIf(lblHarv,title);setColorIf(lblHarv,c);setTextIf(lblHarvSub,sub);
+  setColorIf(camChipLbl,harvLabel=="ready"?C_OK:harvLabel=="over_mature"?C_BAD:camIp.length()?C_TEXT:C_MUTED);
+  if(camHavePhoto&&!camBusy){
+    unsigned long s=(millis()-camShownAt)/1000;
+    setTextIf(lblCamState,s<60?String("Photo ")+s+" s old":String("Photo ")+(s/60)+" min old");
+  }
+}
+
+void camTick(){
+  if(camReady){
+    camReady=false;camBusy=false;
+    if(camErr==0){
+      uint16_t*t=camFront;camFront=camBack;camBack=t;
+      memset(&camDsc,0,sizeof(camDsc));
+      camDsc.header.magic=LV_IMAGE_HEADER_MAGIC;
+      camDsc.header.cf=LV_COLOR_FORMAT_RGB565;
+      camDsc.header.w=camW;camDsc.header.h=camH;camDsc.header.stride=camW*2;
+      camDsc.data_size=(uint32_t)camW*camH*2;camDsc.data=(const uint8_t*)camFront;
+      lv_image_set_src(camImg,&camDsc);
+      lv_obj_invalidate(camImg);
+      setHidden(camImg,false);setHidden(camHint,true);
+      camHavePhoto=true;camShownAt=millis();
+    }else{
+      const char*why[]={"","Display not on Wi-Fi","Camera address is wrong","Camera did not answer",
+                        "Photo was empty","Photo could not be read","Not enough memory"};
+      setTextIf(lblCamState,why[camErr<7?camErr:3]);
+      if(!camHavePhoto)setTextIf(camHint,"Could not get a photo.\nIs the camera on and on the same Wi-Fi?");
+    }
+  }
+  if(camPageOpen()){
+    if(millis()-camLastFetch>30000)camRequest(false);
+    static unsigned long lastUi=0;
+    if(millis()-lastUi>1000){lastUi=millis();updateCamUi();}
+  }
+}
+
+void cb_goCam(lv_event_t*e){LV_UNUSED(e);
+  showPage(pgCam);updateCamUi();camRequest(false);
+}
+void cb_camRefresh(lv_event_t*e){LV_UNUSED(e);camRequest(true);}
+
+void buildCameraPage(){
+  pgCam=newPage();
+  header(pgCam,"Camera","Mushroom readiness",NULL,A_SPR,NULL,NULL,LV_SYMBOL_IMAGE);
+  lv_obj_t*l=card(pgCam,16,76,540,392,16);
+  camImg=lv_image_create(l);lv_obj_set_size(camImg,508,360);lv_obj_center(camImg);
+  lv_image_set_inner_align(camImg,LV_IMAGE_ALIGN_CONTAIN);   // fit any photo size
+  setHidden(camImg,true);
+  camHint=txt(l,"No camera found yet.\nPlug in the ESP32-CAM; its photo shows here.",F16,C_MUTED,0,0);
+  lv_obj_set_style_text_align(camHint,LV_TEXT_ALIGN_CENTER,0);lv_obj_center(camHint);
+
+  lv_obj_t*r=card(pgCam,568,76,216,392,16);
+  txt(r,"Readiness",F14,C_MUTED,0,0);
+  lblHarv=txt(r,"No result yet",F20,C_TEXT,0,24);lv_obj_set_width(lblHarv,184);
+  lv_label_set_long_mode(lblHarv,LV_LABEL_LONG_MODE_WRAP);
+  lblHarvSub=txt(r,"",F14,C_MUTED,0,100);lv_obj_set_width(lblHarvSub,184);
+  lv_label_set_long_mode(lblHarvSub,LV_LABEL_LONG_MODE_WRAP);
+  lblCamState=txt(r,"",F14,C_MUTED,0,200);lv_obj_set_width(lblCamState,184);
+  lv_label_set_long_mode(lblCamState,LV_LABEL_LONG_MODE_WRAP);
+  btn(r,LV_SYMBOL_REFRESH "  Refresh",0,296,184,60,A_SPR,C_BG,cb_camRefresh,0,F16);
 }
 
 void buildToast(){
@@ -1233,12 +1442,14 @@ void setup(){
 
   initRollerOptions();
   parseSlots(sprSchedText,sprSlots);parseSlots(lgtSchedText,lgtSlots);
-  buildHome();buildDevicePages();buildSchedListPage();buildSchedPage();buildRTCPage();buildWifiPages();buildToast();
+  buildHome();buildDevicePages();buildSchedListPage();buildSchedPage();buildRTCPage();buildWifiPages();buildCameraPage();buildToast();
+  hmiWifiBegin();
+  camStart();
   updateHome();
   checkBodyConnection();
 
-  lv_mem_monitor_t mon;lv_mem_monitor(&mon);
-  Serial.printf("LVGL memory: %u%% used, %u bytes free\n",(unsigned)mon.used_pct,(unsigned)mon.free_size);
+  // LVGL now uses the normal heap: report internal RAM and PSRAM instead.
+  Serial.printf("Memory: internal free %u (biggest %u), PSRAM free %u\n",(unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),(unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),(unsigned)ESP.getFreePsram());
   Serial.println("=== LCD READY (dashboard UI) ===");
   Serial.flush();
 
@@ -1275,6 +1486,7 @@ void loop(){
   }
   if(gotStatus){updateHome();updateWifiUi();}
   wifiTick();
+  camTick();
 
   // The body sends STATUS every 2 s; only ask when it has gone quiet.
   static unsigned long lastReq=0;

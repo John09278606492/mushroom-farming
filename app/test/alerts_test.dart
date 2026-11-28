@@ -52,6 +52,27 @@ void main() {
     expect(a.single.title, contains('pumps stopped'));
   });
 
+  test('empty reservoir and sprinkler tank block their pumps', () {
+    final base = good();
+    final live = LiveData(
+      updatedAt: base.updatedAt,
+      rh: base.rh,
+      co2: base.co2,
+      temp: base.temp,
+      waterCutoff: false,
+      mode: FarmMode.manual,
+      sprinklerTankLow: true,
+      reservoirLow: true,
+    );
+    final titles = computeAlerts(live, sp, now).map((a) => a.title);
+    expect(titles, contains('Reservoir empty: refill pump stopped'));
+    expect(titles, contains('Sprinkler tank empty: sprinkler stopped'));
+    expect(waterStatus(live), Severity.critical);
+    expect(deviceLockReason(DeviceId.sprinkler, live, now), 'Blocked: sprinkler tank empty');
+    expect(deviceLockReason(DeviceId.refill, live, now), 'Blocked: reservoir empty');
+    expect(deviceLockReason(DeviceId.light, live, now), isNull);
+  });
+
   test('co2 and temperature limits', () {
     expect(computeAlerts(good(co2: 1100), sp, now).single.title, 'CO2 is high');
     expect(computeAlerts(good(co2: null), sp, now).single.title, contains('sensor'));

@@ -93,9 +93,14 @@ Use `push()` so keys sort by time. The app queries `orderByChild("ts").startAt(<
 
 ## `farm1/harvest/latest` (app → app)
 
-`{ "ts": <ms>, "label": "not_ready" | "ready" | "over_mature" | "empty", "confidence": 0.0–1.0 }`
+`{ "ts": <ms>, "label": "not_ready" | "ready" | "over_mature" | "empty", "confidence": 0.0–1.0, "streak": <int>, "model": "v1", "checkedAt": <ms> }`
 
-Written by the app's image model when it is added (see `docs/harvest-detection-plan.md`).
+Written by the Android app's image model (`app/lib/ml/`, model in `app/assets/ml/`, see `ml/README.md`)
+whenever `camera/latest` has a newer photo than this result. `ts` is the **photo's** time, so any
+phone can tell the photo was already checked. `streak` counts photos in a row with the same answer
+at ≥ 80% confidence (0 when unsure); the app notifies "ready to harvest" at streak 2. The web
+build cannot run the model and only shows the stored result. The body relays `label`,
+`confidence` and age to the HMI.
 
 ## `farm1/batches/<pushId>` (app)
 

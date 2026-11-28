@@ -128,6 +128,10 @@ class FirebaseFarmRepository implements FarmRepository {
   }
 
   @override
+  Future<void> saveHarvest(HarvestResult result) =>
+      _root.child('harvest/latest').set({...result.toMap(), 'checkedAt': ServerValue.timestamp});
+
+  @override
   Future<void> startBatch() => _root.child('batches').push().set({
         'pinnedAt': ServerValue.timestamp,
         'notes': '',

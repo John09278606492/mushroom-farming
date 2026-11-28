@@ -1,6 +1,7 @@
 // Turns the changing list of alerts into notification events: one when a
 // problem starts, one when a serious problem clears. Pure Dart, unit-tested.
 
+import '../models/farm_models.dart';
 import 'alerts.dart';
 
 class Notice {
@@ -33,6 +34,8 @@ const _resolvedText = {
   'Controller offline': ('Controller back online', 'Readings and controls are live again.'),
   'No data from the controller yet': ('Controller connected', 'The first readings arrived.'),
   'Water too low: pumps stopped': ('Water level OK', 'The pumps can run again.'),
+  'Reservoir empty: refill pump stopped': ('Reservoir refilled', 'The refill pump can run again.'),
+  'Sprinkler tank empty: sprinkler stopped': ('Sprinkler tank refilled', 'The sprinkler can run again.'),
   'Phone has no internet': ('Phone back online', 'The app can reach the farm again.'),
 };
 
@@ -86,4 +89,30 @@ class AlertTracker {
       });
     return out;
   }
+}
+
+/// What the harvest check announces, or null for nothing.
+///
+/// "Ready" needs two sure photos in a row so one odd photo does not send the
+/// farmer to the grow room for nothing (docs/harvest-detection-plan.md).
+Notice? harvestNotice(HarvestResult r, DateTime now) {
+  final pct = (r.confidence * 100).round();
+  return switch (r.label) {
+    HarvestLabel.ready when r.streak >= 2 => Notice(
+        key: 'Harvest check',
+        severity: Severity.warning,
+        title: 'Mushrooms ready to harvest',
+        body: 'The camera saw ready mushrooms on ${r.streak} photos in a row ($pct% sure). '
+            'Check the bags and harvest.',
+        at: now,
+      ),
+    HarvestLabel.overMature when r.streak >= 1 => Notice(
+        key: 'Harvest check',
+        severity: Severity.critical,
+        title: 'Mushrooms over-mature',
+        body: 'The latest photo looks over-mature ($pct% sure). Harvest now before spores drop.',
+        at: now,
+      ),
+    _ => null,
+  };
 }

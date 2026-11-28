@@ -315,6 +315,9 @@ class DemoFarmRepository implements FarmRepository {
   }
 
   @override
+  Future<void> saveHarvest(HarvestResult result) async => _harvest.value = result;
+
+  @override
   Future<void> startBatch() async {
     _batches.value = [
       Batch(id: 'demo-${_clock().millisecondsSinceEpoch}', pinnedAt: _clock()),

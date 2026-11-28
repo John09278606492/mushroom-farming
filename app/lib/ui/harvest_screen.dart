@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../logic/alerts.dart';
+import '../ml/harvest_classifier.dart';
 import '../models/farm_models.dart';
 import '../state/farm_state.dart';
 import 'theme.dart';
@@ -119,10 +120,40 @@ class _CameraCard extends StatelessWidget {
                   Text('Photo taken ${timeAgo(shot.ts, s.now)} (${formatDateTime(shot.ts)})',
                       style: t.bodySmall),
                 const SizedBox(height: 6),
-                if (result == null)
-                  Text('Harvest check: waiting for the first photo result.', style: t.bodyMedium)
-                else
+                if (s.harvestChecking)
+                  Row(children: [
+                    const SizedBox.square(
+                        dimension: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+                    const SizedBox(width: 10),
+                    Text('Checking the photo…', style: t.bodyMedium),
+                  ])
+                else if (result == null)
+                  Text(
+                      shot != null && s.classifier == null
+                          ? 'Harvest check: open the phone app to check this photo.'
+                          : 'Harvest check: waiting for the first photo.',
+                      style: t.bodyMedium)
+                else ...[
                   _ResultRow(result),
+                  if (shot != null && result.ts.isBefore(shot.ts) && s.classifier == null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text('This result is for an older photo. '
+                          'The phone app checks new photos.', style: t.bodySmall),
+                    ),
+                ],
+                if (s.harvestCheckError != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(s.harvestCheckError!,
+                        style: t.bodySmall?.copyWith(color: Severity.warning.color(context))),
+                  ),
+                const SizedBox(height: 8),
+                Text(
+                  'The phone checks each photo with an image model. '
+                  '"Ready" is announced after 2 sure photos in a row.',
+                  style: t.bodySmall,
+                ),
               ],
             ),
           ),
@@ -152,11 +183,14 @@ class _ResultRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final sure = result.confidence >= harvestSureAt;
     final sev = switch (result.label) {
+      _ when !sure => Severity.info,
       HarvestLabel.ready => Severity.ok,
       HarvestLabel.overMature => Severity.critical,
       _ => Severity.info,
     };
+    final title = sure ? result.label.label : '${result.label.label}? (not sure)';
     final color = sev.color(context);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -169,7 +203,7 @@ class _ResultRow extends StatelessWidget {
       Icon(sev == Severity.ok ? Icons.celebration : sev.icon, color: color),
       const SizedBox(width: 8),
       Expanded(
-        child: Text(result.label.label,
+        child: Text(title,
             style: Theme.of(context)
                 .textTheme
                 .titleMedium
