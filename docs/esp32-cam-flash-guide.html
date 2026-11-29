@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="ceb">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ESP32-CAM Flash Guide</title>
+<style>
+  :root {
+    --bg: #f3f4ee; --card: #ffffff; --ink: #1b1f1a; --dim: #5c6458; --line: #d9ddd2;
+    --accent: #2f7d4f; --warn: #b5541c; --board: #1f5f9e; --board2: #16477a; --pcb: #2c3e50;
+    --metal: #b8bcc2; --chip: #222; --lens: #0d0d0d; --cable: #333; --gold: #d4a63a;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #141712; --card: #1e221c; --ink: #e9ece4; --dim: #a3ab9d; --line: #353b31;
+      --accent: #6cc48f; --warn: #f0995e; --cable: #aaa; --metal: #8d9298;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #141712; --card: #1e221c; --ink: #e9ece4; --dim: #a3ab9d; --line: #353b31;
+    --accent: #6cc48f; --warn: #f0995e; --cable: #aaa; --metal: #8d9298;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 20px 16px 48px; }
+  h1 { font-size: 26px; margin: 0 0 4px; }
+  .sub { color: var(--dim); margin: 0 0 20px; }
+  .step { background: var(--card); border: 1px solid var(--line); border-radius: 16px;
+          padding: 16px; margin: 0 0 16px; }
+  .step h2 { font-size: 19px; margin: 0 0 8px; display: flex; gap: 10px; align-items: center; }
+  .num { flex: none; width: 30px; height: 30px; border-radius: 50%; background: var(--accent);
+         color: #fff; display: grid; place-items: center; font-size: 16px; }
+  svg { width: 100%; height: auto; display: block; margin: 8px 0; }
+  ul { margin: 6px 0 0; padding-left: 20px; }
+  li { margin: 3px 0; }
+  .who { display: inline-block; font-size: 13px; font-weight: 600; padding: 1px 8px;
+         border-radius: 999px; border: 1px solid var(--line); color: var(--dim); margin-left: auto; }
+  .warn { border-left: 4px solid var(--warn); padding: 8px 12px; background: color-mix(in srgb, var(--warn) 10%, transparent);
+          border-radius: 8px; margin-top: 10px; }
+  code { background: color-mix(in srgb, var(--ink) 8%, transparent); padding: 1px 5px; border-radius: 5px; }
+  .svgtext { fill: var(--ink); font: 600 13px system-ui, sans-serif; }
+  .svgdim { fill: var(--dim); font: 12px system-ui, sans-serif; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Pag-flash sa ESP32-CAM</h1>
+  <p class="sub">Para sa camera sa grow room. Sundon ang 1 hangtod 5. Ikaw ang mo-sak-sak, ako ang mo-flash.</p>
+
+  <section class="step">
+    <h2><span class="num">1</span> Ibutang ang CAM sa MB board <span class="who">Ikaw</span></h2>
+    <svg viewBox="0 0 520 260" role="img" aria-label="ESP32-CAM gipatong sa ESP32-CAM-MB board, tugma ang 5V ug GND">
+      <!-- MB board -->
+      <rect x="140" y="40" width="240" height="190" rx="10" fill="var(--board2)"/>
+      <rect x="235" y="214" width="50" height="22" rx="4" fill="var(--metal)"/>
+      <text x="260" y="252" text-anchor="middle" class="svgdim">micro USB</text>
+      <circle cx="170" cy="205" r="9" fill="var(--metal)"/><text x="196" y="210" class="svgdim" style="fill:#dfe8f2">IO0</text>
+      <circle cx="350" cy="205" r="9" fill="var(--metal)"/><text x="324" y="210" text-anchor="end" class="svgdim" style="fill:#dfe8f2">RST</text>
+      <!-- CAM board on top -->
+      <rect x="160" y="20" width="200" height="160" rx="6" fill="var(--board)" stroke="#0b2f55" stroke-width="2"/>
+      <!-- pin rows -->
+      <g fill="var(--gold)">
+        <rect x="168" y="30" width="8" height="140" rx="3"/>
+        <rect x="344" y="30" width="8" height="140" rx="3"/>
+      </g>
+      <!-- camera module -->
+      <rect x="225" y="45" width="70" height="70" rx="6" fill="var(--chip)"/>
+      <circle cx="260" cy="80" r="22" fill="var(--lens)" stroke="#555" stroke-width="3"/>
+      <circle cx="252" cy="72" r="5" fill="#666"/>
+      <rect x="225" y="140" width="22" height="22" rx="3" fill="#fff8d0" stroke="#bbb"/>
+      <text x="236" y="176" text-anchor="middle" class="svgdim" style="fill:#dfe8f2">flash</text>
+      <!-- labels -->
+      <text x="182" y="174" class="svgtext" style="fill:#fff">5V</text>
+      <text x="338" y="174" text-anchor="end" class="svgtext" style="fill:#fff">3V3</text>
+      <!-- callouts -->
+      <line x1="120" y1="168" x2="168" y2="168" stroke="var(--accent)" stroke-width="2"/>
+      <text x="10" y="164" class="svgtext">5V ↔ 5V</text>
+      <text x="10" y="182" class="svgdim">tugmaa ang label</text>
+      <line x1="282" y1="80" x2="400" y2="60" stroke="var(--accent)" stroke-width="2"/>
+      <text x="404" y="56" class="svgtext">Lens pataas</text>
+      <text x="404" y="74" class="svgdim">kuhaa ang plastic</text>
+      <line x1="352" y1="120" x2="400" y2="130" stroke="var(--accent)" stroke-width="2"/>
+      <text x="404" y="128" class="svgtext">Hingpit nga</text>
+      <text x="404" y="146" class="svgdim">nakalubong ang pins</text>
+    </svg>
+    <ul>
+      <li>Ipatong ang ESP32-CAM sa ibabaw sa MB board, <b>lens pataas</b>.</li>
+      <li>Tan-awa ang label sa pins: <b>5V sa CAM ↔ 5V sa MB</b>, <b>GND ↔ GND</b>. Kung baliktad, ayaw i-sak-sak.</li>
+      <li>Duot-a hangtod hingpit nga nakalubong ang tanang pins.</li>
+      <li>Siguroha nga naka-lock ang gamay nga ribbon sa camera (ang itom nga kandado).</li>
+    </ul>
+  </section>
+
+  <section class="step">
+    <h2><span class="num">2</span> I-sak-sak sa laptop <span class="who">Ikaw</span></h2>
+    <svg viewBox="0 0 520 170" role="img" aria-label="Micro USB cable gikan sa MB board ngadto sa laptop">
+      <rect x="20" y="50" width="120" height="80" rx="8" fill="var(--board2)"/>
+      <rect x="30" y="40" width="100" height="70" rx="5" fill="var(--board)"/>
+      <circle cx="80" cy="72" r="14" fill="var(--lens)" stroke="#555" stroke-width="2"/>
+      <rect x="140" y="80" width="16" height="16" rx="3" fill="var(--metal)"/>
+      <path d="M156 88 C 230 88, 260 140, 330 120" fill="none" stroke="var(--cable)" stroke-width="5" stroke-linecap="round"/>
+      <rect x="330" y="30" width="170" height="100" rx="8" fill="none" stroke="var(--ink)" stroke-width="3"/>
+      <rect x="342" y="42" width="146" height="76" rx="3" fill="color-mix(in srgb, var(--accent) 18%, transparent)"/>
+      <path d="M310 130 h 210 l -12 14 h -186 z" fill="var(--ink)" opacity=".85"/>
+      <text x="415" y="85" text-anchor="middle" class="svgtext">Laptop</text>
+      <text x="230" y="160" text-anchor="middle" class="svgdim">micro USB (data cable)</text>
+    </svg>
+    <ul>
+      <li>Micro USB gikan sa <b>MB board</b> ngadto sa <b>laptop</b>.</li>
+      <li>Ang duha ka breaker: <b>walay labot</b>. Ang CAM wala pa konektado sa box.</li>
+      <li>Ang body ug HMI USB: pwede ra magpabilin.</li>
+    </ul>
+    <div class="warn">Kung dili makita sa laptop: basin <b>charge-only</b> ang cable (sama sa una nga Type-C). Ilisi og laing cable.</div>
+  </section>
+
+  <section class="step">
+    <h2><span class="num">3</span> Wi-Fi: wala nay i-type <span class="who">Awtomatik</span></h2>
+    <ul>
+      <li>Ang Wi-Fi gi-set ra sa <b>HMI → Wi-Fi</b> page. Ang body ang mohatag niini sa camera (ESP-NOW, ESP-to-ESP).</li>
+      <li>Siguroha lang nga naka-on ang body ug <b>online</b> inig sugod sa camera.</li>
+      <li>Kung mobalhin og Wi-Fi (pocket Wi-Fi): usba ra sa HMI. Mosunod ang camera.</li>
+    </ul>
+  </section>
+
+  <section class="step">
+    <h2><span class="num">4</span> Ingna ko: "naka sak-sak na" <span class="who">Ako</span></h2>
+    <svg viewBox="0 0 520 150" role="img" aria-label="Kung mo-stuck sa Connecting: pugngi ang IO0, tuploka ang RST, buhii ang IO0">
+      <rect x="150" y="20" width="220" height="110" rx="10" fill="var(--board2)"/>
+      <rect x="235" y="118" width="50" height="18" rx="4" fill="var(--metal)"/>
+      <circle cx="185" cy="100" r="13" fill="var(--metal)" stroke="var(--warn)" stroke-width="4"/>
+      <circle cx="335" cy="100" r="13" fill="var(--metal)" stroke="var(--accent)" stroke-width="4"/>
+      <text x="185" y="70" text-anchor="middle" class="svgtext" style="fill:#fff">IO0</text>
+      <text x="335" y="70" text-anchor="middle" class="svgtext" style="fill:#fff">RST</text>
+      <text x="80" y="88" text-anchor="middle" class="svgtext">① Pugngi</text>
+      <text x="80" y="106" text-anchor="middle" class="svgdim">ayaw buhii</text>
+      <text x="440" y="88" text-anchor="middle" class="svgtext">② Tuploka</text>
+      <text x="440" y="106" text-anchor="middle" class="svgdim">kausa ra</text>
+      <text x="260" y="146" text-anchor="middle" class="svgdim">③ Buhii ang IO0</text>
+    </svg>
+    <ul>
+      <li>Ako ang mo-flash gikan sa laptop. Wala kay i-type.</li>
+      <li><b>Kung ingnon tika</b> nga na-stuck sa "Connecting...": pugngi ang <b>IO0</b>, tuploka ang <b>RST</b> kausa, dayon buhii ang IO0.</li>
+    </ul>
+  </section>
+
+  <section class="step">
+    <h2><span class="num">5</span> Human sa flash <span class="who">Ikaw</span></h2>
+    <ul>
+      <li>Tuploka ang <b>RST</b> kausa.</li>
+      <li>Ako ang mo-check sa log. Makita nimo ang picture sa <b>HMI → Camera</b> ug sa <b>app → Harvest</b>.</li>
+    </ul>
+  </section>
+
+  <section class="step">
+    <h2><span class="num">6</span> Unya na: pag-mount sa grow room <span class="who">Ikaw</span></h2>
+    <svg viewBox="0 0 520 170" role="img" aria-label="Camera 30 hangtod 50 cm gikan sa mushroom bags">
+      <rect x="20" y="60" width="70" height="50" rx="6" fill="color-mix(in srgb, var(--ink) 10%, transparent)" stroke="var(--dim)" stroke-dasharray="4 3"/>
+      <rect x="32" y="70" width="46" height="30" rx="3" fill="var(--board)"/>
+      <circle cx="78" cy="85" r="8" fill="var(--lens)"/>
+      <path d="M86 85 L 330 40 M86 85 L 330 130" stroke="var(--accent)" stroke-width="1.5" stroke-dasharray="5 4"/>
+      <line x1="90" y1="150" x2="330" y2="150" stroke="var(--ink)" stroke-width="1.5"/>
+      <text x="210" y="145" text-anchor="middle" class="svgtext">30–50 cm</text>
+      <g fill="#e9e2cf" stroke="#b9ae90">
+        <rect x="340" y="30" width="50" height="110" rx="18"/>
+        <rect x="400" y="30" width="50" height="110" rx="18"/>
+        <rect x="460" y="30" width="50" height="110" rx="18"/>
+      </g>
+      <g fill="#cdbfa0"><circle cx="365" cy="60" r="10"/><circle cx="425" cy="80" r="10"/><circle cx="485" cy="65" r="10"/></g>
+      <text x="55" y="40" text-anchor="middle" class="svgdim">plastic cover</text>
+    </svg>
+    <ul>
+      <li>30–50 cm gikan sa bags, permi parehas nga anggulo. <b>Ayaw na i-usab ang posisyon.</b></li>
+      <li>Butangi og klaro nga plastic cover: makadaot ang humidity.</li>
+      <li>Power: <b>5V buck</b> (labing gamay 1A) ngadto sa <b>5V</b> ug <b>GND</b> pins sa CAM. Ang MB board dili na kinahanglan.</li>
+    </ul>
+  </section>
+
+  <section class="step">
+    <h2><span class="num">↻</span> Sunod nga flash</h2>
+    <ul><li>Balika ra ang 1, 2, 4 ug 5.</li></ul>
+  </section>
+</main>
+</body>
+</html>

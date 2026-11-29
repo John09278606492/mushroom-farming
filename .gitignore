@@ -18,3 +18,9 @@ firmware/body/secrets.h
 ml/.venv/
 ml/data/
 ml/out/
+
+# ESP32-CAM Wi-Fi and Firebase passwords
+firmware/cam/secrets.h
+
+# HMI wireless-update password
+firmware/hmi/secrets.h

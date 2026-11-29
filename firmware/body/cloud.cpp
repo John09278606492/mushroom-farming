@@ -20,6 +20,7 @@ int cloudWifiState() { return WIFI_NOT_SET; }
 String cloudWifiName() { return ""; }
 int cloudRssi() { return 0; }
 void cloudSetWifi(const String &, const String &) {}
+bool cloudWifiCreds(String &, String &) { return false; }
 void cloudRequestScan() {}
 bool cloudTakeScan(String &) { return false; }
 static String camOverride;
@@ -34,8 +35,10 @@ void cloudSetCameraIp(const String &ip) { camOverride = ip; }
 #include <ArduinoJson.h>
 #include <Preferences.h>
 #include <time.h>
+#include <esp_now.h>
+#include "wifi_share.h"
 
-static const char *FW_VERSION = "body-1.7";
+static const char *FW_VERSION = "body-1.8";
 
 // ---------------- timing ----------------
 static const uint32_t LIVE_EVERY_MS      = 15000;   // heartbeat; changes go at once
@@ -728,6 +731,32 @@ static void doScan() {
 }
 
 // =====================================================
+// Wi-Fi hand-over to the ESP32-CAM (see wifi_share.h)
+// =====================================================
+static bool espNowReady = false;
+static uint32_t lastShare = 0;
+
+// Called while the Wi-Fi is up: the broadcast goes out on the router's
+// channel, where the camera listens once it has found the same network.
+static void shareWifiWithCamera() {
+  if (millis() - lastShare < 2000) return;
+  lastShare = millis();
+  if (!espNowReady) {
+    if (esp_now_init() != ESP_OK) return;
+    esp_now_peer_info_t peer = {};
+    memcpy(peer.peer_addr, wifishare::BROADCAST, 6);
+    peer.channel = 0;            // the channel the Wi-Fi is on
+    peer.ifidx = WIFI_IF_STA;
+    peer.encrypt = false;        // broadcasts cannot use ESP-NOW encryption; the packet is AES-encrypted itself
+    if (esp_now_add_peer(&peer) != ESP_OK) { esp_now_deinit(); return; }
+    espNowReady = true;
+    Serial.println("CLOUD: sharing the Wi-Fi with the camera (ESP-NOW)");
+  }
+  uint8_t pkt[wifishare::PACKET_LEN];
+  if (wifishare::encode(wifiSsid, wifiPass, FB_PASSWORD, pkt)) esp_now_send(wifishare::BROADCAST, pkt, sizeof pkt);
+}
+
+// =====================================================
 // Task
 // =====================================================
 static void cloudTask(void *) {
@@ -797,6 +826,7 @@ static void cloudTask(void *) {
     wifiState = WIFI_CONNECTED;
     if (!wifiUp) Serial.printf("CLOUD: wifi up, ip %s, rssi %d\n", WiFi.localIP().toString().c_str(), WiFi.RSSI());
     wifiUp = true;
+    shareWifiWithCamera();
 
     if (!ntpDone || millis() - lastNtp > NTP_EVERY_MS) {
       struct tm t;
@@ -919,6 +949,15 @@ String cloudWifiName() {
   String s = haveNewWifi ? newSsid : wifiSsid;
   xSemaphoreGive(wifiMutex);
   return s;
+}
+
+bool cloudWifiCreds(String &ssid, String &password) {
+  if (!wifiMutex) return false;
+  xSemaphoreTake(wifiMutex, portMAX_DELAY);
+  ssid = haveNewWifi ? newSsid : wifiSsid;
+  password = haveNewWifi ? newPass : wifiPass;
+  xSemaphoreGive(wifiMutex);
+  return ssid.length() > 0;
 }
 
 void cloudSetWifi(const String &ssid, const String &password) {

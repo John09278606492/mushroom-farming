@@ -28,6 +28,11 @@
 #include <HardwareSerial.h>
 #include "body_types.h"
 #include "cloud.h"
+#if __has_include("secrets.h")
+#include "secrets.h"
+#include "ota.h"
+#define HAVE_OTA 1
+#endif
 
 // ---------------- Pins ----------------
 #define DHT_PIN              4
@@ -857,7 +862,18 @@ void setup() {
   Serial.printf("BODY READY mode=%s\n", autoMode ? "AUTO" : "MANUAL");
 }
 
+#ifdef HAVE_OTA
+// A wireless update is starting: every relay off, then the board restarts.
+void outputsOffForUpdate() {
+  for (int p : OUTPUT_PINS) digitalWrite(p, OUT_OFF);
+}
+#endif
+
 void loop() {
+#ifdef HAVE_OTA
+  ota::tick("mushroom-body", FB_PASSWORD, outputsOffForUpdate);
+  if (ota::active) return;   // nothing else while the update is coming in
+#endif
   static String hmiBuf, usbBuf;
   static bool buffersReserved = false;
   if (!buffersReserved) {           // full size once, so they never move in the heap
@@ -876,6 +892,20 @@ void loop() {
   if (cloudTakeScan(scanLine)) {
     hmiSerial.println(scanLine);
     Serial.println(scanLine);
+  }
+
+  // The HMI joins the same Wi-Fi (camera photos). It only gets it from here,
+  // so the HMI Wi-Fi page stays the one place to set it. Never on USB.
+  static unsigned long lastWifiCred = 0;
+  if (millis() - lastWifiCred > 20000) {
+    lastWifiCred = millis();
+    String ss, pw;
+    if (cloudWifiCreds(ss, pw)) {
+      uint8_t sum = 0;
+      for (unsigned i = 0; i < ss.length(); i++) sum += (uint8_t)ss[i];
+      for (unsigned i = 0; i < pw.length(); i++) sum += (uint8_t)pw[i];
+      hmiSerial.println("WIFI_CRED," + toHex(ss) + "," + toHex(pw) + "," + String(sum, HEX));
+    }
   }
 
   static unsigned long lastSensor = 0, lastStatus = 0;

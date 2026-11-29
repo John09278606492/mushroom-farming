@@ -60,6 +60,8 @@ int cloudRssi();             // dBm, 0 when not connected
 
 // Save new Wi-Fi details (kept across reboots) and connect to them.
 void cloudSetWifi(const String &ssid, const String &password);
+// The Wi-Fi in use, for handing to the HMI. False when none is set.
+bool cloudWifiCreds(String &ssid, String &password);
 
 // Ask for a Wi-Fi scan; the result arrives later through cloudTakeScan as
 // one ready-to-send line: "WIFI_LIST,<count>,<rssi>:<ssid hex>;..."

@@ -16,6 +16,11 @@
 #include <HTTPClient.h>
 #include <Preferences.h>
 #include "jpeg_decoder.h"
+#if __has_include("secrets.h")
+#include "secrets.h"   // only for the wireless-update password
+#include "ota.h"
+#define HAVE_OTA 1
+#endif
 #include "src/icons/icons.h"
 #include "ui_types.h"
 
@@ -1242,16 +1247,47 @@ static char camFetchIp[64];
 static bool camBusy=false,camHavePhoto=false;
 static unsigned long camLastFetch=0,camShownAt=0;
 
+// Wi-Fi diagnostics: sent to the body, which prints them on its USB port as
+// "IGNORED: HMI_LOG ..." (the display's own USB pins carry the body link).
+volatile uint8_t hmiWifiReason=0;
+bool hmiWifiStarted=false;
+void hmiLog(const String&m){bodySerial.println("HMI_LOG "+m);}
+void hmiWifiEvent(arduino_event_id_t e,arduino_event_info_t info){
+  if(e==ARDUINO_EVENT_WIFI_STA_DISCONNECTED)hmiWifiReason=info.wifi_sta_disconnected.reason;
+  else if(e==ARDUINO_EVENT_WIFI_STA_GOT_IP)hmiWifiReason=0;
+}
+
 void hmiWifiBegin(){
   hmiPrefs.begin("hmi",false);
   String ss=hmiPrefs.getString("ssid",""),pw=hmiPrefs.getString("pass","");
-  WiFi.mode(WIFI_STA);WiFi.setAutoReconnect(true);
+  hmiWifiStarted=WiFi.mode(WIFI_STA);WiFi.setAutoReconnect(true);
+  // Same as the body: accept older router security too (the default minimum
+  // is WPA2, which skips WPA routers), and keep the radio awake.
+  WiFi.setMinSecurity(WIFI_AUTH_OPEN);WiFi.setSleep(false);
+  WiFi.onEvent(hmiWifiEvent);
   if(ss.length())WiFi.begin(ss.c_str(),pw.c_str());
 }
 void hmiWifiSave(const String&ss,const String&pw){
   hmiPrefs.putString("ssid",ss);hmiPrefs.putString("pass",pw);
   WiFi.disconnect();delay(100);WiFi.begin(ss.c_str(),pw.c_str());
 }
+
+// WIFI_CRED,<hex ssid>,<hex pass>,<sum8 hex>: the body's Wi-Fi, so the
+// display joins the same network without typing it again.
+void onWifiCred(const String&line){
+  int a=line.indexOf(','),b=line.indexOf(',',a+1),c=line.indexOf(',',b+1);
+  if(a<0||b<0||c<0)return;
+  String ss=fromHex(line.substring(a+1,b)),pw=fromHex(line.substring(b+1,c));
+  uint8_t sum=0;
+  for(unsigned i=0;i<ss.length();i++)sum+=(uint8_t)ss[i];
+  for(unsigned i=0;i<pw.length();i++)sum+=(uint8_t)pw[i];
+  String want=line.substring(c+1);want.trim();
+  if(ss.isEmpty()||ss.length()>32||strtol(want.c_str(),nullptr,16)!=sum)return;   // damaged on the wire
+  if(ss==hmiPrefs.getString("ssid","")&&pw==hmiPrefs.getString("pass",""))return;  // already have it
+  hmiLog("got wifi from body: "+ss+" (password "+String(pw.length())+" chars)");
+  hmiWifiSave(ss,pw);
+}
+
 
 // Background: fetch and decode one photo when camWant is set.
 void camTask(void*){
@@ -1423,12 +1459,20 @@ void buildToast(){
 // SETUP
 // =====================================================
 void setup(){
+  // Everything of 64 bytes or more (the screens' objects, strings) goes to
+  // the 8 MB PSRAM. Without this the screens filled the small internal RAM
+  // ("internal free 2340") and the display crashed or the Wi-Fi could not start.
+  heap_caps_malloc_extmem_enable(64);
   Serial.begin(115200);delay(300);
   Serial.println("Starting LCD...");
 
   pinMode(GFX_BL,OUTPUT);digitalWrite(GFX_BL,HIGH);
   gfx->begin();gfx->fillScreen(0x0000);
   Wire.begin(TOUCH_SDA,TOUCH_SCL);ts.begin();ts.setRotation(ROTATION_INVERTED);
+
+  // Wi-Fi first: it needs a big piece of internal RAM, which the screens
+  // (built below) would otherwise use up. Started late, it failed (status 254).
+  hmiWifiBegin();
 
   lv_init();lv_tick_set_cb(my_tick_get);
   disp=lv_display_create(SCREEN_W,SCREEN_H);
@@ -1443,7 +1487,6 @@ void setup(){
   initRollerOptions();
   parseSlots(sprSchedText,sprSlots);parseSlots(lgtSchedText,lgtSlots);
   buildHome();buildDevicePages();buildSchedListPage();buildSchedPage();buildRTCPage();buildWifiPages();buildCameraPage();buildToast();
-  hmiWifiBegin();
   camStart();
   updateHome();
   checkBodyConnection();
@@ -1466,6 +1509,10 @@ void setup(){
 // LOOP
 // =====================================================
 void loop(){
+#ifdef HAVE_OTA
+  ota::tick("mushroom-hmi",FB_PASSWORD,nullptr);
+  if(ota::active)return;
+#endif
   // Read the body's lines without blocking.
   static String rx;
   bool gotStatus=false;
@@ -1477,7 +1524,9 @@ void loop(){
       if(k>=0){String line=rx.substring(k);line.trim();parseStatus(line);gotStatus=true;}
       else{
         int w=rx.indexOf("WIFI_LIST,");if(w<0)w=rx.indexOf("WIFI_SET,");
-        if(w>=0){String line=rx.substring(w);line.trim();onWifiLine(line);}
+        int cr=rx.indexOf("WIFI_CRED,");
+        if(cr>=0){String line=rx.substring(cr);line.trim();onWifiCred(line);}
+        else if(w>=0){String line=rx.substring(w);line.trim();onWifiLine(line);}
       }
       rx="";
     }else if(c>=0x20&&c<=0x7E&&rx.length()<1200){
@@ -1491,6 +1540,20 @@ void loop(){
   // The body sends STATUS every 2 s; only ask when it has gone quiet.
   static unsigned long lastReq=0;
   if(millis()-lastBodyRx>2500&&millis()-lastReq>2500){lastReq=millis();bodySerial.println("GET_STATUS");}
+
+  static unsigned long lastWifiLog=0;
+  if(millis()-lastWifiLog>10000){
+    lastWifiLog=millis();
+    hmiLog("wifi started="+String(hmiWifiStarted)+" status="+String((int)WiFi.status())+" reason="+String(hmiWifiReason)+
+           " ssid="+hmiPrefs.getString("ssid","")+" ip="+WiFi.localIP().toString()+" rssi="+String(WiFi.RSSI())+
+           " internal="+String((unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL))+
+           " biggest="+String((unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)));
+    if(!hmiWifiStarted){   // radio not running: try again
+      hmiWifiStarted=WiFi.mode(WIFI_STA);
+      String ss=hmiPrefs.getString("ssid",""),pw=hmiPrefs.getString("pass","");
+      if(hmiWifiStarted&&ss.length())WiFi.begin(ss.c_str(),pw.c_str());
+    }
+  }
 
   static unsigned long lastConnCheck=0;
   if(millis()-lastConnCheck>500){lastConnCheck=millis();checkBodyConnection();}
