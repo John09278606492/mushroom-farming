@@ -5,7 +5,9 @@
 // - Serves a fresh photo at http://<ip>/capture (the HMI camera page).
 // - Every PHOTO_EVERY_MIN uploads a photo to Firebase farm1/camera/latest
 //   (the phone app checks it with the harvest model) and keeps a copy in
-//   farm1/camera/history for training our own model later.
+//   farm1/camera/history for training our own model later. When the room is
+//   dark it asks the body to switch the grow light on (ESP-NOW), tries up to
+//   LIGHT_TRIES photos, then the light goes back off; still dark = skipped.
 // - Writes its address to farm1/camera/info; the body passes it to the HMI.
 //
 // Board: AI Thinker ESP32-CAM (esp32:esp32:esp32cam), flashed through the
@@ -33,11 +35,14 @@
 #error "Copy firmware/body/secrets.h to firmware/cam/secrets.h"
 #endif
 
-static const char *FW_VERSION = "cam-1.3";
+static const char *FW_VERSION = "cam-1.4";
 static const uint32_t PHOTO_EVERY_MIN = 30;
 static const bool KEEP_HISTORY = true;          // photos for retraining (about 2 MB a day)
 static const uint32_t INFO_EVERY_MS = 10UL * 60 * 1000;
 static const uint32_t JOIN_TIMEOUT_MS = 20000;  // then listen for the body's Wi-Fi
+static const int BRIGHT_ENOUGH = 60;            // average brightness 0-255; darker = ask for the grow light
+static const int LIGHT_TRIES = 10;              // photos to try with the light on, then skip until next time
+static const uint32_t LIGHT_TRY_GAP_MS = 2000;  // lets the camera adjust to the light between tries
 
 // AI Thinker pins
 #define PWDN_GPIO_NUM 32
@@ -119,6 +124,19 @@ bool cameraBegin() {
   return false;
 }
 
+// Average brightness of a raw RGB565 frame (every 8th pixel is plenty).
+int frameBrightness(const camera_fb_t *fb) {
+  if (fb->format != PIXFORMAT_RGB565 || fb->len < 2) return -1;
+  uint32_t sum = 0, n = 0;
+  for (size_t i = 0; i + 1 < fb->len; i += 16) {
+    uint16_t px = (fb->buf[i] << 8) | fb->buf[i + 1];   // high byte first
+    uint32_t r = ((px >> 11) & 31) * 255 / 31, g = ((px >> 5) & 63) * 255 / 63, b = (px & 31) * 255 / 31;
+    sum += (r * 77 + g * 150 + b * 29) >> 8;
+    n++;
+  }
+  return n ? sum / n : -1;
+}
+
 // A fresh photo (the first frame after a pause can be stale). Release with photoDone().
 bool takePhoto(Photo &p) {
   if (!cameraOk) return false;
@@ -127,6 +145,7 @@ bool takePhoto(Photo &p) {
   if (fb) { esp_camera_fb_return(fb); fb = esp_camera_fb_get(); }
   if (!fb) { xSemaphoreGive(camMutex); return false; }
   p.fb = fb;
+  p.brightness = frameBrightness(fb);
   if (!softJpeg) { p.buf = fb->buf; p.len = fb->len; return true; }
   uint8_t *jpg = nullptr;
   size_t len = 0;
@@ -323,11 +342,61 @@ bool uploadInfo() {
   return dbPut("camera/info", body) == 200;
 }
 
+// Ask the body for the grow light (wifi_share.h). Sent a few times: the
+// radio gives no delivery receipt for broadcasts.
+void askLight(bool on) {
+  if (!esp_now_is_peer_exist(wifishare::BROADCAST)) {
+    esp_now_peer_info_t peer = {};
+    memcpy(peer.peer_addr, wifishare::BROADCAST, 6);
+    peer.channel = 0;              // the channel the Wi-Fi is on
+    peer.ifidx = WIFI_IF_STA;
+    peer.encrypt = false;          // the packet is AES-encrypted itself
+    if (esp_now_add_peer(&peer) != ESP_OK) return;
+  }
+  uint8_t pkt[wifishare::LIGHT_LEN];
+  for (int i = 0; i < 3; i++) {
+    wifishare::encodeLight(on, FB_PASSWORD, pkt);
+    esp_now_send(wifishare::BROADCAST, pkt, sizeof pkt);
+    vTaskDelay(pdMS_TO_TICKS(50));
+  }
+}
+
+// A photo bright enough to see the mushrooms. When it is dark, the body
+// switches the grow light on; up to LIGHT_TRIES photos, then the light goes
+// back off.
+volatile bool pretendDark = false;   // USB command PHOTO_DARK: test the dark path in daylight
+
+Shot brightPhoto(Photo &p) {
+  int need = pretendDark ? 256 : BRIGHT_ENOUGH;
+  pretendDark = false;
+  if (!takePhoto(p)) return SHOT_FAILED;
+  if (p.brightness < 0 || p.brightness >= need) return SHOT_OK;
+  Serial.printf("CAM: too dark (%d), asking the body for the grow light\n", p.brightness);
+  photoDone(p);
+  bool ok = false;
+  for (int i = 1; i <= LIGHT_TRIES && !ok; i++) {
+    askLight(true);                // again each try, in case one was missed
+    vTaskDelay(pdMS_TO_TICKS(LIGHT_TRY_GAP_MS));
+    if (!takePhoto(p)) continue;
+    Serial.printf("CAM: try %d/%d brightness %d\n", i, LIGHT_TRIES, p.brightness);
+    if (p.brightness >= need) ok = true;
+    else photoDone(p);
+  }
+  askLight(false);
+  if (!ok) Serial.printf("CAM: still dark after %d tries, skipping until the next photo\n", LIGHT_TRIES);
+  return ok ? SHOT_OK : SHOT_DARK;
+}
+
+// True when this photo time is finished (uploaded, or skipped because it
+// stayed dark); false = try again in a minute.
 bool uploadPhoto() {
   Photo p;
-  if (!takePhoto(p)) return false;
+  Shot shot = brightPhoto(p);
+  if (shot == SHOT_DARK) return true;
+  if (shot == SHOT_FAILED) return false;
   String b64 = base64::encode(p.buf, p.len);
   size_t jpegLen = p.len;
+  int brightness = p.brightness;
   photoDone(p);
   uint64_t ts = (uint64_t)time(nullptr) * 1000ULL;
   String body;
@@ -340,9 +409,11 @@ bool uploadPhoto() {
   b64 = String();
   bool ok = dbPut("camera/latest", body) == 200;
   if (ok && KEEP_HISTORY) dbPut("camera/history/" + String((double)ts, 0), body);
-  Serial.printf("CAM: photo %u bytes -> Firebase %s\n", (unsigned)jpegLen, ok ? "OK" : "failed");
+  Serial.printf("CAM: photo %u bytes, brightness %d -> Firebase %s\n", (unsigned)jpegLen, brightness, ok ? "OK" : "failed");
   return ok;
 }
+
+volatile bool photoNow = false;   // USB command PHOTO: take one now (testing)
 
 void cloudTask(void *) {
   tls.setInsecure();   // same as the body; TODO: pin the Google root certificate
@@ -358,7 +429,8 @@ void cloudTask(void *) {
     if (ip != lastIp || millis() - lastInfo > INFO_EVERY_MS || lastInfo == 0) {
       if (uploadInfo()) { lastIp = ip; lastInfo = millis() | 1; }
     }
-    if (!photoEver || millis() - lastPhoto > PHOTO_EVERY_MIN * 60000UL) {
+    if (!photoEver || photoNow || millis() - lastPhoto > PHOTO_EVERY_MIN * 60000UL) {
+      photoNow = false;
       if (uploadPhoto()) { photoEver = true; lastPhoto = millis(); }
       else vTaskDelay(pdMS_TO_TICKS(60000));   // try again in a minute
     }
@@ -397,14 +469,16 @@ void setup() {
   xTaskCreatePinnedToCore(cloudTask, "cloud", 12288, nullptr, 1, nullptr, 0);
 }
 
-// USB test commands (115200 baud): STAT, NOW_OFF, NOW_ON
+// USB test commands (115200 baud): STAT, PHOTO, PHOTO_DARK, NOW_OFF, NOW_ON
 void serialCommands() {
   static String line;
   while (Serial.available()) {
     char c = Serial.read();
     if (c != '\n' && c != '\r') { if (line.length() < 40) line += c; continue; }
     line.trim();
-    if (line == "NOW_OFF") { esp_now_deinit(); Serial.println("CAM: ESP-NOW off"); }
+    if (line == "PHOTO") { photoNow = true; Serial.println("CAM: photo requested"); }
+    else if (line == "PHOTO_DARK") { pretendDark = true; photoNow = true; Serial.println("CAM: photo requested, pretending it is dark"); }
+    else if (line == "NOW_OFF") { esp_now_deinit(); Serial.println("CAM: ESP-NOW off"); }
     else if (line == "NOW_ON") { if (esp_now_init() == ESP_OK) esp_now_register_recv_cb(onShare); Serial.println("CAM: ESP-NOW on"); }
     else if (line == "STAT") {
       wifi_ps_type_t ps;

@@ -6,6 +6,9 @@
 // AES-128-CTR; the key comes from the Firebase password that both boards
 // already share in secrets.h, so other devices nearby cannot read it.
 //
+// ESP32-CAM -> body: "light on for a photo" / "photo done" (encodeLight),
+// encrypted the same way, so only our camera can switch the grow light.
+//
 // The same file is in firmware/body and firmware/cam: keep them identical.
 #pragma once
 #include <Arduino.h>
@@ -81,6 +84,40 @@ inline bool decode(const uint8_t *data, int len, const char *secret, String &ssi
   memcpy(buf, p.pass, p.passLen);
   buf[p.passLen] = 0;
   pass = buf;
+  return true;
+}
+
+// ---- camera -> body: grow light for a photo ----
+static const uint8_t LIGHT_MAGIC[4] = {'M', 'L', 'R', '1'};
+
+struct __attribute__((packed)) LightPlain {
+  char tag[4];          // "LITE"
+  uint8_t on;           // 1 = light on for a photo, 0 = photo done
+  uint32_t check;
+};
+
+static const size_t LIGHT_LEN = 4 + 16 + sizeof(LightPlain);
+
+inline void encodeLight(bool on, const char *secret, uint8_t *out) {
+  LightPlain p;
+  memset(&p, 0, sizeof p);
+  memcpy(p.tag, "LITE", 4);
+  p.on = on ? 1 : 0;
+  p.check = fnv((const uint8_t *)&p, offsetof(LightPlain, check));
+  memcpy(out, LIGHT_MAGIC, 4);
+  esp_fill_random(out + 4, 16);
+  memcpy(out + 20, &p, sizeof p);
+  crypt(secret, out + 4, out + 20, sizeof p);
+}
+
+inline bool decodeLight(const uint8_t *data, int len, const char *secret, bool &on) {
+  if (len != (int)LIGHT_LEN || memcmp(data, LIGHT_MAGIC, 4)) return false;
+  LightPlain p;
+  memcpy(&p, data + 20, sizeof p);
+  crypt(secret, data + 4, (uint8_t *)&p, sizeof p);
+  if (memcmp(p.tag, "LITE", 4) || p.on > 1) return false;
+  if (p.check != fnv((const uint8_t *)&p, offsetof(LightPlain, check))) return false;
+  on = p.on == 1;
   return true;
 }
 

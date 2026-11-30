@@ -21,6 +21,7 @@ String cloudWifiName() { return ""; }
 int cloudRssi() { return 0; }
 void cloudSetWifi(const String &, const String &) {}
 bool cloudWifiCreds(String &, String &) { return false; }
+int cloudTakeLightRequest() { return -1; }
 void cloudRequestScan() {}
 bool cloudTakeScan(String &) { return false; }
 static String camOverride;
@@ -38,7 +39,7 @@ void cloudSetCameraIp(const String &ip) { camOverride = ip; }
 #include <esp_now.h>
 #include "wifi_share.h"
 
-static const char *FW_VERSION = "body-1.8";
+static const char *FW_VERSION = "body-1.9";
 
 // ---------------- timing ----------------
 static const uint32_t LIVE_EVERY_MS      = 15000;   // heartbeat; changes go at once
@@ -735,6 +736,19 @@ static void doScan() {
 // =====================================================
 static bool espNowReady = false;
 static uint32_t lastShare = 0;
+static volatile int8_t lightRequest = -1;   // from the camera: 1 = on for a photo, 0 = done
+
+// Runs in the Wi-Fi task: only notes the request; the main loop acts on it.
+static void onCameraPacket(const esp_now_recv_info_t *, const uint8_t *data, int len) {
+  bool on;
+  if (wifishare::decodeLight(data, len, FB_PASSWORD, on)) lightRequest = on ? 1 : 0;
+}
+
+int cloudTakeLightRequest() {
+  int r = lightRequest;
+  lightRequest = -1;
+  return r;
+}
 
 // Called while the Wi-Fi is up: the broadcast goes out on the router's
 // channel, where the camera listens once it has found the same network.
@@ -749,6 +763,7 @@ static void shareWifiWithCamera() {
     peer.ifidx = WIFI_IF_STA;
     peer.encrypt = false;        // broadcasts cannot use ESP-NOW encryption; the packet is AES-encrypted itself
     if (esp_now_add_peer(&peer) != ESP_OK) { esp_now_deinit(); return; }
+    esp_now_register_recv_cb(onCameraPacket);
     espNowReady = true;
     Serial.println("CLOUD: sharing the Wi-Fi with the camera (ESP-NOW)");
   }

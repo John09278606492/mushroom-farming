@@ -122,6 +122,8 @@ bool refillTimedOut = false;
 unsigned long sprinklerStopAt = 0;   // 0 = no timer
 unsigned long lightStopAt = 0;
 bool sprinklerTimed = false, lightTimed = false;
+bool lightForPhoto = false;          // the camera switched the light on; switch it off when it is done
+const unsigned long PHOTO_LIGHT_MS = 60000UL;   // never longer, even if "done" is lost
 
 // =====================================================
 // Outputs
@@ -144,6 +146,7 @@ void setSprinkler(bool on, unsigned long runMs) {
   sprinklerStopAt = sprinklerTimed ? millis() + runMs : 0;
 }
 void setLight(bool on, unsigned long runMs) {
+  lightForPhoto = false;             // anyone else using the light takes it over
   writeOut(RELAY_LIGHT_PIN, on);
   lightOn = on;
   lightTimed = on && runMs > 0;
@@ -906,6 +909,18 @@ void loop() {
       for (unsigned i = 0; i < pw.length(); i++) sum += (uint8_t)pw[i];
       hmiSerial.println("WIFI_CRED," + toHex(ss) + "," + toHex(pw) + "," + String(sum, HEX));
     }
+  }
+
+  // The camera wants light for a photo. Only switches the light off again
+  // if it was off before and nobody changed it meanwhile.
+  int lightReq = cloudTakeLightRequest();
+  if (lightReq == 1 && !lightOn) {
+    setLight(true, PHOTO_LIGHT_MS);
+    lightForPhoto = true;
+    Serial.println("CAM: grow light on for a photo");
+  } else if (lightReq == 0 && lightForPhoto) {
+    setLight(false, 0);
+    Serial.println("CAM: photo done, grow light off");
   }
 
   static unsigned long lastSensor = 0, lastStatus = 0;

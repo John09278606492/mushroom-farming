@@ -10,4 +10,7 @@ struct Photo {
   size_t len = 0;
   camera_fb_t *fb = nullptr;
   bool converted = false;
+  int brightness = -1;   // average 0-255; -1 = not measured (JPEG straight from the sensor)
 };
+
+enum Shot { SHOT_OK, SHOT_DARK, SHOT_FAILED };
