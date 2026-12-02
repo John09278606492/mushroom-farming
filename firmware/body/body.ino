@@ -44,6 +44,7 @@
 #define RELAY_SPRINKLER_PIN  19
 #define RELAY_FAN_PIN        23
 #define RELAY_LIGHT_PIN      25
+#define RELAY_MISTFAN_PIN    14   // 2-ch relay IN1: 12V fan that spreads the mist (follows the mist maker)
 #define CO2_RX_PIN           16
 #define CO2_TX_PIN           17
 #define HMI_RX_PIN           26
@@ -55,7 +56,7 @@
 #define OUT_ON  HIGH
 #define OUT_OFF LOW
 
-const int OUTPUT_PINS[] = {SSR_MIST_PIN, RELAY_REFILL_PIN, RELAY_SPRINKLER_PIN, RELAY_FAN_PIN, RELAY_LIGHT_PIN};
+const int OUTPUT_PINS[] = {SSR_MIST_PIN, RELAY_REFILL_PIN, RELAY_SPRINKLER_PIN, RELAY_FAN_PIN, RELAY_LIGHT_PIN, RELAY_MISTFAN_PIN};
 
 // ---------------- Timing and limits ----------------
 const unsigned long SENSOR_PERIOD_MS   = 2500;            // AM2302 needs >= 2 s between reads
@@ -90,6 +91,9 @@ uint32_t setpointsVer = 1, schedulesVer = 1;
 
 // ---------------- Live state ----------------
 bool mistOn = false, refillOn = false, sprinklerOn = false, fanOn = false, lightOn = false;
+bool mistFanOn = false;
+unsigned long mistStoppedAt = 0;
+const unsigned long MISTFAN_RUN_ON_MS = 30000UL;   // keeps spreading the last of the mist
 
 float humidity = NAN, temperature = NAN;
 unsigned long lastDhtOk = 0;
@@ -130,7 +134,14 @@ const unsigned long PHOTO_LIGHT_MS = 60000UL;   // never longer, even if "done" 
 // =====================================================
 void writeOut(int pin, bool on) { digitalWrite(pin, on ? OUT_ON : OUT_OFF); }
 
-void setMist(bool on)  { writeOut(SSR_MIST_PIN, on); mistOn = on; }
+// The mist fan runs with the mist maker, and MISTFAN_RUN_ON_MS longer.
+void setMistFan(bool on) { writeOut(RELAY_MISTFAN_PIN, on); mistFanOn = on; }
+void setMist(bool on) {
+  if (mistOn && !on) mistStoppedAt = millis();
+  writeOut(SSR_MIST_PIN, on);
+  mistOn = on;
+  if (on) setMistFan(true);
+}
 void setFan(bool on)   { writeOut(RELAY_FAN_PIN, on); fanOn = on; }
 void setRefill(bool on) {
   if (on && resFloat.low) on = false;   // reservoir empty: never run the pump dry
@@ -508,6 +519,7 @@ void runSafety() {
   }
   if (sprinklerOn && sprinklerTimed && (long)(now - sprinklerStopAt) >= 0) setSprinkler(false, 0);
   if (lightOn && lightTimed && (long)(now - lightStopAt) >= 0) setLight(false, 0);
+  if (mistFanOn && !mistOn && now - mistStoppedAt >= MISTFAN_RUN_ON_MS) setMistFan(false);
 }
 
 int lastSchedMinute = -1;
@@ -575,6 +587,7 @@ void sendStatus() {
   p += ",SPRINKLER=" + String(sprinklerOn ? 1 : 0);
   p += ",FAN=" + String(fanOn ? 1 : 0);
   p += ",LIGHT=" + String(lightOn ? 1 : 0);
+  p += ",MISTFAN=" + String(mistFanOn ? 1 : 0);
   p += ",HUM_ON=" + String(humOn, 0);
   p += ",HUM_OFF=" + String(humOff, 0);
   p += ",CO2_ON=" + String(co2On);
