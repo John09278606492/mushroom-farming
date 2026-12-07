@@ -39,8 +39,8 @@ List<FarmAlert> computeAlerts(LiveData live, Setpoints sp, DateTime now) {
   }
 
   if (live.reservoirLow) {
-    alerts.add(const FarmAlert(Severity.critical, 'Reservoir empty: refill pump stopped',
-        'Refill the reservoir. The refill pump is blocked so it cannot run dry.'));
+    alerts.add(const FarmAlert(Severity.critical, 'Reservoir empty: pumps stopped',
+        'Refill the reservoir. The refill and sprinkler pumps are blocked so they cannot run dry.'));
   }
   if (live.sprinklerTankLow) {
     alerts.add(const FarmAlert(Severity.critical, 'Sprinkler tank empty: sprinkler stopped',
@@ -55,7 +55,7 @@ List<FarmAlert> computeAlerts(LiveData live, Setpoints sp, DateTime now) {
         'Mist maker water is low',
         live.deviceOn(DeviceId.refill)
             ? 'The refill pump is running.'
-            : 'Refill the reservoir or turn on the refill pump.'));
+            : 'Turn on the refill pump, or check the reservoir.'));
   }
 
   final rh = live.rh;
@@ -123,7 +123,9 @@ String? deviceLockReason(DeviceId d, LiveData live, DateTime now) {
   if (live.waterCutoff == true && (d == DeviceId.mist || d == DeviceId.sprinkler)) {
     return 'Blocked: water too low';
   }
+  if (live.reservoirLow && (d == DeviceId.refill || d == DeviceId.sprinkler)) {
+    return 'Blocked: reservoir empty';
+  }
   if (live.sprinklerTankLow && d == DeviceId.sprinkler) return 'Blocked: sprinkler tank empty';
-  if (live.reservoirLow && d == DeviceId.refill) return 'Blocked: reservoir empty';
   return null;
 }

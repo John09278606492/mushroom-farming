@@ -34,7 +34,7 @@ const _resolvedText = {
   'Controller offline': ('Controller back online', 'Readings and controls are live again.'),
   'No data from the controller yet': ('Controller connected', 'The first readings arrived.'),
   'Water too low: pumps stopped': ('Water level OK', 'The pumps can run again.'),
-  'Reservoir empty: refill pump stopped': ('Reservoir refilled', 'The refill pump can run again.'),
+  'Reservoir empty: pumps stopped': ('Reservoir refilled', 'The refill and sprinkler pumps can run again.'),
   'Sprinkler tank empty: sprinkler stopped': ('Sprinkler tank refilled', 'The sprinkler can run again.'),
   'Phone has no internet': ('Phone back online', 'The app can reach the farm again.'),
 };

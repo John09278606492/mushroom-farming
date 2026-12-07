@@ -109,6 +109,9 @@ unsigned long floatChangedAt = 0;
 
 // The two cutoff floats (same wiring as the mist tank float: switch to GND,
 // LOW = water low). Not connected reads HIGH = "OK", so nothing is blocked.
+// The reservoir feeds both the refill pump and the sprinkler pump, so a low
+// reservoir stops both. The sprinkler-tank float is only for a separate
+// sprinkler tank (optional).
 FloatInput sprFloat = {FLOAT_SPR_PIN, HIGH, 0, false};
 FloatInput resFloat = {FLOAT_RES_PIN, HIGH, 0, false};
 
@@ -150,7 +153,7 @@ void setRefill(bool on) {
   refillOn = on;
 }
 void setSprinkler(bool on, unsigned long runMs) {
-  if (on && sprFloat.low) on = false;   // sprinkler tank empty: never run the pump dry
+  if (on && (sprFloat.low || resFloat.low)) on = false;   // its water is gone: never run the pump dry
   writeOut(RELAY_SPRINKLER_PIN, on);
   sprinklerOn = on;
   sprinklerTimed = on && runMs > 0;
@@ -507,6 +510,10 @@ void runSafety() {
   if (sprinklerOn && sprFloat.low) {
     setSprinkler(false, 0);
     Serial.println("SAFETY: sprinkler tank low, sprinkler pump stopped");
+  }
+  if (sprinklerOn && resFloat.low) {
+    setSprinkler(false, 0);
+    Serial.println("SAFETY: reservoir low, sprinkler pump stopped (refill the reservoir)");
   }
   if (refillOn && resFloat.low) {
     setRefill(false);

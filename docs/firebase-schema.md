@@ -16,7 +16,9 @@ Everything lives under one farm root: `farm1/`.
 | `temp` | number | °C |
 | `rh` | number | % relative humidity |
 | `co2` | number | ppm (`-1` if the sensor has no reading) |
-| `lowWater` | bool | Refill float switch says the reservoir is low |
+| `lowWater` | bool | Mist maker tank float (GPIO18) says its water is low; the refill pump tops it up from the reservoir |
+| `reservoirLow` | bool | Reservoir float (GPIO32). `true` = the reservoir needs refilling by hand; the refill **and** sprinkler pumps are blocked (both draw from it) |
+| `sprinklerTankLow` | bool | Float of a separate sprinkler tank (GPIO33, optional; not used when the sprinkler draws from the reservoir). `true` = sprinkler blocked |
 | `waterCutoff` | bool | Low-level cutoff float switch (2nd float). `true` = pumps are blocked. Omit if not installed. |
 | `mode` | string | `"auto"` or `"manual"` (actual mode) |
 | `devices/mist` | bool | Ultrasonic mist maker (SSR) |
@@ -48,7 +50,7 @@ How the ESP32 applies commands (`firmware/body/cloud.cpp`):
 - Each command becomes the same text command the HMI sends (`FAN_ON`, `AUTO_OFF`, …), so the HMI and the app behave the same.
 - **Auto mode:** `mist`, `fan` and `refill` follow the thresholds; a tap on one of them holds it for 15 min, then auto takes over again. `sprinkler` and `light` follow their schedules, and a tap still works (a manual sprinkler run stops after 10 min).
 - **Manual mode:** every device follows the taps.
-- **Safety:** if `waterCutoff` is true, the ESP32 lets `refill` keep running (to fill the reservoir) but forces `sprinkler` and `mist` OFF, in every mode. (Needs the 2nd float switch; not installed yet.)
+- **Safety:** if `reservoirLow` is true, the ESP32 forces `refill` and `sprinkler` OFF in every mode. If `waterCutoff` is true, the ESP32 lets `refill` keep running (to fill the reservoir) but forces `sprinkler` and `mist` OFF, in every mode. (Needs the 2nd float switch; not installed yet.)
 
 Setpoints and schedules go both ways: the ESP32 applies `setpoints` when `updatedAt` changes and `schedules` when their content changes, and writes them back when they are changed on the HMI.
 

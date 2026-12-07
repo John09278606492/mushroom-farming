@@ -25,7 +25,7 @@ extension DeviceIdInfo on DeviceId {
   String get description => switch (this) {
         DeviceId.mist => 'Raises humidity',
         DeviceId.fan => 'Removes CO2, brings fresh air',
-        DeviceId.refill => 'Fills the water reservoir',
+        DeviceId.refill => 'Fills the mist maker tank from the reservoir',
         DeviceId.sprinkler => 'High-pressure misting',
         DeviceId.light => 'Light for fruiting',
       };
@@ -96,10 +96,11 @@ class LiveData {
   /// Null when the 2nd (cutoff) float switch is not installed.
   final bool? waterCutoff;
 
-  /// Sprinkler tank float: the controller blocks the sprinkler pump.
+  /// Separate sprinkler tank float (optional): blocks the sprinkler pump.
   final bool sprinklerTankLow;
 
-  /// Reservoir float: the controller blocks the refill pump; refill by hand.
+  /// Reservoir float: the controller blocks the refill and sprinkler pumps
+  /// (both draw from the reservoir); refill by hand.
   final bool reservoirLow;
   final FarmMode mode;
   final Map<DeviceId, bool> devices;
