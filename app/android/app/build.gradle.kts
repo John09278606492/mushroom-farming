@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace = "ph.edu.mushroomfarm.mushroom_farm"
-    compileSdk = flutter.compileSdkVersion
+    compileSdk = 37   // flutter_local_notifications needs 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
@@ -37,6 +37,12 @@ android {
             // Signing with the debug keys for now, so `flutter run --release` works.
             signingConfig = signingConfigs.getByName("debug")
         }
+    }
+
+    // The release lint check crashes on JDK 17 inside firebase_core
+    // (lint wants JDK 21). It is only a check; the app is not affected.
+    lint {
+        checkReleaseBuilds = false
     }
 }
 

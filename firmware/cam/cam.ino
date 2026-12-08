@@ -5,9 +5,10 @@
 // - Serves a fresh photo at http://<ip>/capture (the HMI camera page).
 // - Every PHOTO_EVERY_MIN uploads a photo to Firebase farm1/camera/latest
 //   (the phone app checks it with the harvest model) and keeps a copy in
-//   farm1/camera/history for training our own model later. When the room is
-//   dark it asks the body to switch the grow light on (ESP-NOW), tries up to
-//   LIGHT_TRIES photos, then the light goes back off; still dark = skipped.
+//   farm1/camera/history for training our own model later. Each photo is
+//   taken under the grow light: it asks the body to switch it on (ESP-NOW),
+//   tries up to LIGHT_TRIES photos until bright enough, then the light goes
+//   back off; still dark = skipped until the next photo.
 // - Writes its address to farm1/camera/info; the body passes it to the HMI.
 //
 // Board: AI Thinker ESP32-CAM (esp32:esp32:esp32cam), flashed through the
@@ -35,12 +36,12 @@
 #error "Copy firmware/body/secrets.h to firmware/cam/secrets.h"
 #endif
 
-static const char *FW_VERSION = "cam-1.4";
+static const char *FW_VERSION = "cam-1.5";
 static const uint32_t PHOTO_EVERY_MIN = 30;
 static const bool KEEP_HISTORY = true;          // photos for retraining (about 2 MB a day)
 static const uint32_t INFO_EVERY_MS = 10UL * 60 * 1000;
 static const uint32_t JOIN_TIMEOUT_MS = 20000;  // then listen for the body's Wi-Fi
-static const int BRIGHT_ENOUGH = 60;            // average brightness 0-255; darker = ask for the grow light
+static const int BRIGHT_ENOUGH = 60;            // average brightness 0-255; darker = try again
 static const int LIGHT_TRIES = 10;              // photos to try with the light on, then skip until next time
 static const uint32_t LIGHT_TRY_GAP_MS = 2000;  // lets the camera adjust to the light between tries
 
@@ -361,30 +362,31 @@ void askLight(bool on) {
   }
 }
 
-// A photo bright enough to see the mushrooms. When it is dark, the body
-// switches the grow light on; up to LIGHT_TRIES photos, then the light goes
-// back off.
+// Every harvest photo is taken under the grow light, so all photos look
+// alike for the harvest model (day or night). The body switches the light on
+// (if it is already on, it stays on afterwards); up to LIGHT_TRIES photos
+// until one is bright enough, then the light goes back off.
 volatile bool pretendDark = false;   // USB command PHOTO_DARK: test the dark path in daylight
 
 Shot brightPhoto(Photo &p) {
   int need = pretendDark ? 256 : BRIGHT_ENOUGH;
   pretendDark = false;
-  if (!takePhoto(p)) return SHOT_FAILED;
-  if (p.brightness < 0 || p.brightness >= need) return SHOT_OK;
-  Serial.printf("CAM: too dark (%d), asking the body for the grow light\n", p.brightness);
-  photoDone(p);
-  bool ok = false;
+  Serial.println("CAM: asking the body for the grow light");
+  bool ok = false, anyPhoto = false;
   for (int i = 1; i <= LIGHT_TRIES && !ok; i++) {
     askLight(true);                // again each try, in case one was missed
     vTaskDelay(pdMS_TO_TICKS(LIGHT_TRY_GAP_MS));
     if (!takePhoto(p)) continue;
+    anyPhoto = true;
     Serial.printf("CAM: try %d/%d brightness %d\n", i, LIGHT_TRIES, p.brightness);
-    if (p.brightness >= need) ok = true;
+    if (p.brightness < 0 || p.brightness >= need) ok = true;
     else photoDone(p);
   }
   askLight(false);
-  if (!ok) Serial.printf("CAM: still dark after %d tries, skipping until the next photo\n", LIGHT_TRIES);
-  return ok ? SHOT_OK : SHOT_DARK;
+  if (ok) return SHOT_OK;
+  if (!anyPhoto) return SHOT_FAILED;
+  Serial.printf("CAM: still dark after %d tries, skipping until the next photo\n", LIGHT_TRIES);
+  return SHOT_DARK;
 }
 
 // True when this photo time is finished (uploaded, or skipped because it
