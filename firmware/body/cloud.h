@@ -66,6 +66,10 @@ bool cloudWifiCreds(String &ssid, String &password);
 // -1 = nothing new.
 int cloudTakeLightRequest();
 
+// Restart the Wi-Fi radio (USB command WIFI_RESET, for testing the
+// stuck-Wi-Fi recovery that also runs on its own after 2 min offline).
+void cloudRestartWifi();
+
 // Ask for a Wi-Fi scan; the result arrives later through cloudTakeScan as
 // one ready-to-send line: "WIFI_LIST,<count>,<rssi>:<ssid hex>;..."
 void cloudRequestScan();

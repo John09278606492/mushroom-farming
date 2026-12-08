@@ -781,6 +781,7 @@ void handleCommand(String cmd, Source src) {
   else if (up.startsWith("SET_LGT_SCHED=")) { applySchedule(lgtSched, nLgt, cmd.substring(14)); saveSettings(); schChanged(src); }
   else if (up == "CLEAR_LGT_SCHED") { clearScheds(lgtSched, nLgt); saveSettings(); schChanged(src); }
   else if (up == "WIFI_SCAN") { cloudRequestScan(); return; }
+  else if (up == "WIFI_RESET") { cloudRestartWifi(); return; }   // testing the stuck-Wi-Fi recovery
   else if (up.startsWith("SET_CAM_IP=")) {   // testing: point the HMI at a camera by hand
     String ip = cmd.substring(11);
     ip.trim();
@@ -814,7 +815,7 @@ void handleCommand(String cmd, Source src) {
 const char *const COMMAND_WORDS[] = {
   "AUTO_", "MIST_", "REFILL_", "SPRINKLER_", "FAN_", "LIGHT_", "GET_STATUS",
   "SET_RTC=", "SET_HUM_", "SET_CO2_", "SET_SPR_SCHED=", "SET_LGT_SCHED=",
-  "CLEAR_SPR_SCHED", "CLEAR_LGT_SCHED", "INFO", "WIFI_SCAN", "SET_WIFI=", "SET_CAM_IP=",
+  "CLEAR_SPR_SCHED", "CLEAR_LGT_SCHED", "INFO", "WIFI_SCAN", "WIFI_RESET", "SET_WIFI=", "SET_CAM_IP=",
 };
 
 void handleLine(String line, Source src) {

@@ -22,6 +22,7 @@ int cloudRssi() { return 0; }
 void cloudSetWifi(const String &, const String &) {}
 bool cloudWifiCreds(String &, String &) { return false; }
 int cloudTakeLightRequest() { return -1; }
+void cloudRestartWifi() {}
 void cloudRequestScan() {}
 bool cloudTakeScan(String &) { return false; }
 static String camOverride;
@@ -39,7 +40,7 @@ void cloudSetCameraIp(const String &ip) { camOverride = ip; }
 #include <esp_now.h>
 #include "wifi_share.h"
 
-static const char *FW_VERSION = "body-1.11";
+static const char *FW_VERSION = "body-1.12";
 
 // ---------------- timing ----------------
 static const uint32_t LIVE_EVERY_MS      = 15000;   // heartbeat; changes go at once
@@ -48,6 +49,11 @@ static const uint32_t CONFIG_EVERY_MS    = 30000;   // setpoints + schedules
 static const uint32_t HISTORY_EVERY_MS   = 10UL * 60 * 1000;
 static const uint32_t NTP_EVERY_MS       = 6UL * 3600 * 1000;
 static const uint32_t WIFI_RETRY_MS      = 30000;
+// Stuck Wi-Fi: once the ESP32 radio failed to rejoin for minutes while a
+// reboot joined at once. Offline this long with the router in range:
+static const uint32_t WIFI_RADIO_RESET_MS = 2UL * 60 * 1000;    // restart the Wi-Fi radio
+static const uint32_t WIFI_REBOOT_MS      = 10UL * 60 * 1000;   // restart the body
+static const uint32_t WIFI_MAX_REBOOTS    = 3;                  // in a row, then keep trying without rebooting
 
 // ---------------- shared with the main loop ----------------
 static SemaphoreHandle_t snapMutex;
@@ -772,6 +778,29 @@ static void shareWifiWithCamera() {
 }
 
 // =====================================================
+// Stuck Wi-Fi recovery
+// =====================================================
+// Counts reboots made for the Wi-Fi; survives esp_restart (not power-off).
+RTC_NOINIT_ATTR static uint32_t wifiRebootMagic;
+RTC_NOINIT_ATTR static uint32_t wifiReboots;
+static const uint32_t REBOOT_MAGIC = 0x57494649;   // "WIFI"
+static volatile bool radioResetWanted = false;
+
+void cloudRestartWifi() { radioResetWanted = true; }
+
+static void restartWifiRadio() {
+  if (espNowReady) { esp_now_deinit(); espNowReady = false; }   // set up again once the Wi-Fi is back
+  WiFi.disconnect(true);
+  WiFi.mode(WIFI_OFF);
+  vTaskDelay(pdMS_TO_TICKS(500));
+  WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(true);
+  WiFi.setMinSecurity(WIFI_AUTH_OPEN);
+  WiFi.setSleep(false);
+  startWifi(false);
+}
+
+// =====================================================
 // Task
 // =====================================================
 static void cloudTask(void *) {
@@ -805,8 +834,18 @@ static void cloudTask(void *) {
   uint32_t lastLive = 0, lastControl = 0, lastConfig = 0, lastWifiTry = millis();
   uint32_t lastHistory = 0, lastNtp = 0;
   bool ntpDone = false, firstConfig = true;
+  if (wifiRebootMagic != REBOOT_MAGIC) { wifiRebootMagic = REBOOT_MAGIC; wifiReboots = 0; }   // power-on
+  uint32_t offlineSince = millis();
+  bool radioReset = false;
 
   for (;;) {
+    if (radioResetWanted) {
+      radioResetWanted = false;
+      Serial.println("CLOUD: restarting the Wi-Fi radio (asked over USB)");
+      restartWifiRadio();
+      lastWifiTry = millis();
+      continue;
+    }
     if (haveNewWifi) {
       xSemaphoreTake(wifiMutex, portMAX_DELAY);
       wifiSsid = newSsid;
@@ -819,6 +858,8 @@ static void cloudTask(void *) {
       idToken = "";
       startWifi();
       lastWifiTry = millis();
+      offlineSince = millis();   // new network: the stuck-Wi-Fi timers start over
+      radioReset = false;
     }
     if (scanWanted) { scanWanted = false; doScan(); lastWifiTry = millis(); }
 
@@ -831,6 +872,23 @@ static void cloudTask(void *) {
         wifiState = WIFI_NO_IP;
         Serial.println("CLOUD: router joined but it gives no IP address (login or registration Wi-Fi?)");
       }
+      // Stuck: the router is there (or was) but joining keeps failing.
+      // Not when it is out of range or switched off: a restart cannot help.
+      uint32_t offFor = millis() - offlineSince;
+      bool routerThere = !wifiSsid.isEmpty() && wifiState != WIFI_NOT_FOUND;
+      if (routerThere && !radioReset && offFor > WIFI_RADIO_RESET_MS) {
+        radioReset = true;
+        Serial.println("CLOUD: no Wi-Fi for 2 min, restarting the Wi-Fi radio");
+        restartWifiRadio();
+        lastWifiTry = millis();
+        continue;
+      }
+      if (routerThere && offFor > WIFI_REBOOT_MS && wifiReboots < WIFI_MAX_REBOOTS) {
+        wifiReboots++;
+        Serial.printf("CLOUD: no Wi-Fi for 10 min, restarting the body (%u/%u)\n", wifiReboots, WIFI_MAX_REBOOTS);
+        vTaskDelay(pdMS_TO_TICKS(200));   // let the message out
+        esp_restart();
+      }
       if (!wifiSsid.isEmpty() && millis() - lastWifiTry > WIFI_RETRY_MS) {
         lastWifiTry = millis();
         startWifi(false);
@@ -838,6 +896,9 @@ static void cloudTask(void *) {
       vTaskDelay(pdMS_TO_TICKS(500));
       continue;
     }
+    offlineSince = millis();   // counts from the last moment the Wi-Fi was up
+    radioReset = false;
+    wifiReboots = 0;
     wifiState = WIFI_CONNECTED;
     if (!wifiUp) Serial.printf("CLOUD: wifi up, ip %s, rssi %d\n", WiFi.localIP().toString().c_str(), WiFi.RSSI());
     wifiUp = true;
