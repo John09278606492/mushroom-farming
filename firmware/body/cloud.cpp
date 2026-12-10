@@ -40,7 +40,7 @@ void cloudSetCameraIp(const String &ip) { camOverride = ip; }
 #include <esp_now.h>
 #include "wifi_share.h"
 
-static const char *FW_VERSION = "body-1.12";
+static const char *FW_VERSION = "body-1.13";
 
 // ---------------- timing ----------------
 static const uint32_t LIVE_EVERY_MS      = 15000;   // heartbeat; changes go at once

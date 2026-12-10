@@ -71,6 +71,10 @@ const unsigned long SPRINKLER_MANUAL_MAX_MS = 10UL * 60 * 1000;
 const unsigned long MANUAL_HOLD_MS     = 15UL * 60 * 1000;
 // No sensor has answered for this long -> the box supply is probably off.
 const unsigned long BOX_POWER_GRACE_MS = 30UL * 1000;
+// The exhaust fan is also the cooling fan: in AUTO it runs when the room is
+// too warm, as well as for CO2. Oyster mushrooms fruit best below ~28 C.
+const float TEMP_FAN_ON  = 30.0;   // C, fan on above this
+const float TEMP_FAN_OFF = 28.0;   // C, fan off again below this (unless CO2 needs it)
 
 HardwareSerial co2Serial(2);
 HardwareSerial hmiSerial(1);
@@ -497,10 +501,20 @@ void runAuto() {
     else if (!lowWater && refillOn) setRefill(false);
   }
 
-  // CO2 -> fan.
-  if (!holdFan && co2Fresh()) {
-    if (co2ppm > co2On && !fanOn) setFan(true);
-    else if (co2ppm < co2Off && fanOn) setFan(false);
+  // CO2 or heat -> fan. Each keeps its own on/off band; the fan runs while
+  // either one wants it. A missing reading keeps that side's last wish.
+  static bool co2WantsFan = false, heatWantsFan = false;
+  if (!holdFan && (co2Fresh() || dhtFresh())) {
+    if (co2Fresh()) {
+      if (co2ppm > co2On) co2WantsFan = true;
+      else if (co2ppm < co2Off) co2WantsFan = false;
+    }
+    if (dhtFresh()) {
+      if (temperature > TEMP_FAN_ON) heatWantsFan = true;
+      else if (temperature < TEMP_FAN_OFF) heatWantsFan = false;
+    }
+    bool want = co2WantsFan || heatWantsFan;
+    if (want != fanOn) setFan(want);
   }
 }
 

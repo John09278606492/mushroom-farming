@@ -494,7 +494,7 @@ Tile tSpr,tLgt,tMist,tFan;
 Tile* tiles[4]={&tSpr,&tLgt,&tMist,&tFan};
 
 lv_obj_t *lblTime=NULL,*lblDate=NULL;
-lv_obj_t *lblWater=NULL,*waterIcon=NULL,*refillLbl=NULL,*refillBox=NULL;
+lv_obj_t *lblWater=NULL,*waterIcon=NULL,*refillLbl=NULL,*refillBox=NULL,*lblMistTank=NULL;
 lv_obj_t *btnAuto=NULL,*btnManual=NULL;
 lv_obj_t *lblSchedSpr=NULL,*lblSchedLgt=NULL;
 
@@ -660,12 +660,15 @@ void updateHome(){
   }
 
   // --- water + mode + schedules
-  // Empty reservoir / sprinkler tank first: those pumps are blocked.
+  // Line 1: reservoir (an empty one blocks both pumps). Line 2: the mist
+  // maker tank, which the refill pump tops up in AUTO.
   const char*wtxt=!haveData?"--":(reservoirLow&&sprTankLow)?"Refill tanks":reservoirLow?"Refill reservoir"
-                  :sprTankLow?"Sprinkler tank low":lowWater?"Low water":"Level OK";
-  lv_color_t wcol=(reservoirLow||sprTankLow)?C_BAD:lowWater?C_WARN:C_TEXT;
+                  :sprTankLow?"Sprinkler tank low":"Reservoir OK";
+  lv_color_t wcol=(reservoirLow||sprTankLow)?C_BAD:C_TEXT;
   setTextIf(lblWater,wtxt);
   setColorIf(lblWater,wcol);
+  setTextIf(lblMistTank,!haveData?"":lowWater?"Mist tank LOW":"Mist tank OK");
+  setColorIf(lblMistTank,lowWater?C_WARN:C_MUTED);
   setTintIf(waterIcon,(reservoirLow||sprTankLow)?C_BAD:lowWater?C_WARN:A_WATER);
   setHidden(refillBox,!(haveData&&refillState));
   setTextIf(refillLbl,"Refilling");setColorIf(refillLbl,A_WATER);
@@ -684,7 +687,8 @@ void updateHome(){
   }
   setTextIf(dSpr.infoSub,lowWater?"Water tank is LOW":"Water tank OK");
   snprintf(b,sizeof(b),"Target %.0f - %.0f %%",humOn,humOff);setTextIf(dMist.infoSub,b);
-  snprintf(b,sizeof(b),"ON above %d, OFF below %d",co2On,co2Off);setTextIf(dFan.infoSub,b);
+  snprintf(b,sizeof(b),"ON: CO2 >%d ppm or >30 C",co2On);  // 30 C = body TEMP_FAN_ON
+  setTextIf(dFan.infoSub,b);
   snprintf(b,sizeof(b),"%.0f %%",humOn);setTextIf(lblHumOnV,b);
   snprintf(b,sizeof(b),"%.0f %%",humOff);setTextIf(lblHumOffV,b);
   snprintf(b,sizeof(b),"%d ppm",co2On);setTextIf(lblCO2OnV,b);
@@ -896,7 +900,8 @@ void buildHome(){
   lv_obj_t*w=card(pgHome,16,380,236,88,14);
   badge(w,&ic_tank_40,A_WATER,0,4,52,&waterIcon);
   txt(w,"Water tank",F14,C_MUTED,64,2);
-  lblWater=txt(w,"--",F20,C_TEXT,64,26);
+  lblWater=txt(w,"--",F20,C_TEXT,64,24);
+  lblMistTank=txt(w,"",F14,C_MUTED,64,54);
   refillLbl=chip(w,&refillBox);lv_obj_align(refillBox,LV_ALIGN_TOP_RIGHT,0,-2);setHidden(refillBox,true);
 
   // mode
